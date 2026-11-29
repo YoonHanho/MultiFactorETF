@@ -13,6 +13,7 @@
 ```text
 .
 ├── run_batch.py                  # 일자별 배치 실행 CLI 엔트리포인트
+├── dashboard_app.py              # Streamlit 기반 ETF 멀티팩터 대시보드 (독립 실행)
 ├── pyproject.toml                # 프로젝트 메타데이터 및 의존성 정의
 ├── requirements.txt              # pip 의존성 목록
 ├── README.md                     # 프로젝트 문서
@@ -155,6 +156,19 @@ master_df, scores = pipeline.run(models=["기본형", "공격형", "안정형", 
 # 이미 로드한 마스터 DataFrame으로 특정 모델 스코어만 즉시 계산
 aggressive_df = calculate_multifactor_score(master_df, model_name="공격형")
 ```
+
+### 4. ETF 멀티팩터 대시보드 실행 (Streamlit)
+
+`output/` 폴더에 생성된 스코어 CSV 파일을 소스로 하는 독립 대시보드입니다.
+
+```bash
+# 대시보드 실행 (브라우저 자동 오픈)
+streamlit run dashboard_app.py
+```
+
+- **공통 영역**: `output/` 폴더 내 모델·일자별 CSV 파일 선택 필터 + 4개 자산군(국내주식형/해외주식형/국내채권형/해외채권형) 1위 ETF 상단 카드
+- **탭 1 `<ETF 랭킹 순위표>`**: 자산군 필터, 26개 지정 컬럼 순위표, 컬럼별 정렬·범위 필터, 스크롤 및 필터 결과 CSV 다운로드
+- **탭 2 `<ETF 비교 분석>`**: 자산군 내 3개 ETF 선택(1×3 배열) → 종합순위/점수/퍼센트, 5개 영역 레이다 차트, FinanceDataReader 1년 주가 차트, 멀티팩터 기초 데이터, 네이버 증권 보유종목 TOP 10
 
 ---
 

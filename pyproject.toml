@@ -13,6 +13,8 @@ dependencies = [
     "lxml>=5.0.0",
     "pyarrow>=15.0.0",
     "tqdm>=4.66.0",
+    "streamlit>=1.38.0",
+    "plotly>=5.20.0",
 ]
 
 [build-system]
