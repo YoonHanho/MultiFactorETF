@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# 데이터 캐시 및 배치 산출물 (필요 시 output만 커밋하도록 조정 가능)
+cache/
+output/
+logs/
+
+# 백업 및 로컬 IDE 설정
+backup_1차/
+.vscode/
+.idea/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
