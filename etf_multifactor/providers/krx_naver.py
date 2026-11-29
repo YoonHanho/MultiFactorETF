@@ -11,8 +11,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from io import StringIO
 import logging
+import re
 import threading
+import time
 from typing import Any
 
 import FinanceDataReader as fdr
@@ -28,10 +31,14 @@ from .base import BaseMarketProvider, FundamentalRecord
 
 logger = logging.getLogger(__name__)
 
-# 네이버 증권 국내 ETF JSON API 엔드포인트
+# 네이버 증권 국내 ETF JSON API 및 일별 시세 API 엔드포인트
 NAVER_ETF_BASE_API = "https://stock.naver.com/api/domestic/detail/{code}/ETFBase"
 NAVER_ETF_COMPONENT_API = "https://stock.naver.com/api/domestic/detail/{code}/ETFComponent"
 NAVER_MOBILE_INTEGRATION_API = "https://m.stock.naver.com/api/stock/{code}/integration"
+# FinanceDataReader의 NaverDailyReader와 동일한 공식 차트 엔드포인트
+# (기본 fdr은 timeout 미지정 및 count=6000 고정이라 대량 배치 시 hang/지연 발생 -> count=320 + Keep-Alive + timeout 적용)
+NAVER_FCHART_API = "https://fchart.stock.naver.com/sise.nhn?timeframe=day&count={count}&requestType=0&symbol={code}"
+_FCHART_ITEM_RE = re.compile(r'<item data="(.*?)" />')
 
 
 def _to_float(value: Any) -> float | None:
@@ -169,21 +176,53 @@ class KRXNaverProvider(BaseMarketProvider):
         code: str,
         start_str: str,
         end_str: str,
+        count: int = 320,
     ) -> tuple[str, pd.DataFrame | None]:
-        """단일 종목의 일별 시세를 FinanceDataReader로 조회합니다."""
+        """
+        단일 종목의 최근 1년치 일별 시세를 고속 수집합니다.
+
+        - FinanceDataReader(NaverDailyReader)와 동일한 네이버 차트 엔드포인트를
+          스레드별 Keep-Alive 세션 + 명시적 timeout + 필요한 거래일수(count=320)로 직접 호출하여
+          무한 대기(hang)를 원천 차단하고 860종목 수집 속도를 대폭 단축합니다.
+        - 실패 시 FinanceDataReader(NAVER:{code})로 자동 Fallback합니다.
+        """
+        session = self._get_session()
+        url = NAVER_FCHART_API.format(count=count, code=code)
+
         for attempt in range(1, self.max_retries + 1):
             try:
-                data = fdr.DataReader(code, start_str, end_str)
-                if data is not None and not data.empty and "Close" in data.columns:
-                    # 필요한 컬럼만 경량 보관 및 날짜 오름차순 정렬
-                    cols = [c for c in ("Close", "Volume") if c in data.columns]
-                    cleaned = data[cols].dropna(subset=["Close"]).sort_index()
-                    if not cleaned.empty:
-                        return code, cleaned
+                resp = session.get(url, timeout=self.request_timeout)
+                if resp.status_code == 200 and resp.text:
+                    items = _FCHART_ITEM_RE.findall(resp.text)
+                    if items:
+                        df = pd.read_csv(
+                            StringIO("\n".join(items)),
+                            sep="|",
+                            header=None,
+                            names=["Date", "Open", "High", "Low", "Close", "Volume"],
+                            dtype={"Date": str},
+                        )
+                        df["Date"] = pd.to_datetime(df["Date"], format="%Y%m%d", errors="coerce")
+                        df = df.dropna(subset=["Date", "Close"]).set_index("Date").sort_index()
+                        sliced = df.loc[start_str:end_str, ["Close", "Volume"]]
+                        if not sliced.empty:
+                            return code, sliced
                 return code, None
             except Exception as exc:
                 if attempt == self.max_retries:
+                    # 최종 재시도 실패 시 FinanceDataReader로 Fallback 시도
+                    try:
+                        data = fdr.DataReader(f"NAVER:{code}", start_str, end_str)
+                        if data is not None and not data.empty and "Close" in data.columns:
+                            cols = [c for c in ("Close", "Volume") if c in data.columns]
+                            cleaned = data[cols].dropna(subset=["Close"]).sort_index()
+                            if not cleaned.empty:
+                                return code, cleaned
+                    except Exception:
+                        pass
                     logger.debug("시세 조회 실패 [%s]: %s", code, exc)
+                else:
+                    time.sleep(0.2 * attempt)
         return code, None
 
     def fetch_price_history(
@@ -195,6 +234,8 @@ class KRXNaverProvider(BaseMarketProvider):
         """분석 대상 전 종목의 최근 1년치 일별 시세를 멀티스레드로 병렬 수집합니다."""
         start_str = pd.Timestamp(start_date).strftime("%Y-%m-%d")
         end_str = pd.Timestamp(end_date).strftime("%Y-%m-%d")
+        # 조회 기간에 맞춰 필요한 거래일수 계산 (최소 320거래일 확보)
+        req_days = max(320, int((pd.Timestamp(end_date) - pd.Timestamp(start_date)).days * 0.85))
         logger.info(
             "시세 데이터 병렬 수집 시작: %d종목 (%s ~ %s, workers=%d)",
             len(tickers),
@@ -205,22 +246,25 @@ class KRXNaverProvider(BaseMarketProvider):
 
         price_map: dict[str, pd.DataFrame] = {}
         failed_count = 0
+        total = len(tickers)
 
         with ThreadPoolExecutor(max_workers=self.price_workers) as executor:
             futures = {
-                executor.submit(self._fetch_single_price, code, start_str, end_str): code
+                executor.submit(self._fetch_single_price, code, start_str, end_str, req_days): code
                 for code in tickers
             }
             iterator = as_completed(futures)
             if self.show_progress:
-                iterator = tqdm(iterator, total=len(futures), desc="시세 수집 (FDR)", unit="종목")
+                iterator = tqdm(iterator, total=total, desc="시세 수집 (Naver/FDR)", unit="종목")
 
-            for future in iterator:
+            for done_idx, future in enumerate(iterator, start=1):
                 code, df_price = future.result()
                 if df_price is not None:
                     price_map[code] = df_price
                 else:
                     failed_count += 1
+                if not self.show_progress and (done_idx % 200 == 0 or done_idx == total):
+                    logger.info("시세 수집 진행: %d/%d (성공 %d, 실패 %d)", done_idx, total, len(price_map), failed_count)
 
         logger.info("시세 수집 완료: 성공 %d종목, 실패 %d종목", len(price_map), failed_count)
         return price_map
@@ -357,6 +401,7 @@ class KRXNaverProvider(BaseMarketProvider):
         )
 
         records: list[dict[str, Any]] = []
+        total = len(codes)
         with ThreadPoolExecutor(max_workers=self.naver_workers) as executor:
             futures = {
                 executor.submit(self._fetch_single_fundamental, code, krx_fee_map.get(code)): code
@@ -364,11 +409,13 @@ class KRXNaverProvider(BaseMarketProvider):
             }
             iterator = as_completed(futures)
             if self.show_progress:
-                iterator = tqdm(iterator, total=len(futures), desc="종목정보 수집 (Naver)", unit="종목")
+                iterator = tqdm(iterator, total=total, desc="종목정보 수집 (Naver)", unit="종목")
 
-            for future in iterator:
+            for done_idx, future in enumerate(iterator, start=1):
                 rec = future.result()
                 records.append(rec.__dict__)
+                if not self.show_progress and (done_idx % 200 == 0 or done_idx == total):
+                    logger.info("네이버 종목정보 수집 진행: %d/%d", done_idx, total)
 
         result_df = pd.DataFrame(records)
         # 원본 listing 순서 보존

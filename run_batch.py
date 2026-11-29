@@ -38,6 +38,8 @@ from etf_multifactor.pipeline import ETFMultifactorPipeline
 
 def setup_logging(verbose: bool = False) -> None:
     """배치 실행용 로깅 포맷을 초기화합니다."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
