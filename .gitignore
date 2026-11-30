@@ -6,9 +6,8 @@ __pycache__/
 .venv/
 venv/
 
-# 데이터 캐시 및 배치 산출물 (필요 시 output만 커밋하도록 조정 가능)
+# 데이터 캐시 및 로그 (output/ 산출물은 대시보드·배치 공유를 위해 Git 추적)
 cache/
-output/
 logs/
 
 # 백업 및 로컬 IDE 설정
