@@ -11,9 +11,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import html
 from io import StringIO
 from pathlib import Path
 import re
+from urllib.parse import quote
 
 import FinanceDataReader as fdr
 import numpy as np
@@ -207,7 +209,13 @@ def fetch_1y_price_fdr(code: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_top10_holdings_naver(code: str) -> pd.DataFrame:
-    """네이버 증권 ETF 구성종목 API에서 보유종목 TOP 10(종목명, 구성비중)을 추출합니다."""
+    """
+    네이버 증권 ETF 구성종목 API에서 보유종목 TOP 10(종목명, 구성비중, 네이버증권 아웃링크)을 추출합니다.
+    - 국내주식 (componentItemCode 존재): https://stock.naver.com/domestic/stock/{code}/price
+    - 해외주식 (componentReutersCode 존재): https://stock.naver.com/worldstock/stock/{reuters_code}/price
+    - 매칭 불가(채권/현금/파생 등): 링크 빈 문자열("")
+    """
+    empty_cols = ["종목명", "구성비중(%)", "링크"]
     try:
         resp = requests.get(
             NAVER_COMPONENT_API.format(code=code),
@@ -218,11 +226,11 @@ def fetch_top10_holdings_naver(code: str) -> pd.DataFrame:
             timeout=10,
         )
         if resp.status_code != 200:
-            return pd.DataFrame(columns=["종목명", "구성비중(%)"])
+            return pd.DataFrame(columns=empty_cols)
 
         payload = resp.json()
         if not isinstance(payload, list) or not payload:
-            return pd.DataFrame(columns=["종목명", "구성비중(%)"])
+            return pd.DataFrame(columns=empty_cols)
 
         rows = []
         for comp in payload:
@@ -234,18 +242,29 @@ def fetch_top10_holdings_naver(code: str) -> pd.DataFrame:
                 weight = float(str(weight_raw).replace(",", "").strip())
             except (TypeError, ValueError):
                 continue
-            if name and weight > 0:
-                rows.append({"종목명": name, "구성비중(%)": round(weight, 2)})
+            if not name or weight <= 0:
+                continue
+
+            item_code = str(comp.get("componentItemCode") or "").strip()
+            reuters_code = str(comp.get("componentReutersCode") or "").strip()
+            if item_code:
+                url = f"https://stock.naver.com/domestic/stock/{quote(item_code, safe='')}/price"
+            elif reuters_code:
+                url = f"https://stock.naver.com/worldstock/stock/{quote(reuters_code, safe='.')}/price"
+            else:
+                url = ""
+
+            rows.append({"종목명": name, "구성비중(%)": round(weight, 2), "링크": url})
 
         if not rows:
-            return pd.DataFrame(columns=["종목명", "구성비중(%)"])
+            return pd.DataFrame(columns=empty_cols)
 
         df = pd.DataFrame(rows).sort_values("구성비중(%)", ascending=False).head(10).reset_index(drop=True)
         df.index = df.index + 1
         df.index.name = "순위"
         return df
     except Exception:
-        return pd.DataFrame(columns=["종목명", "구성비중(%)"])
+        return pd.DataFrame(columns=empty_cols)
 
 
 # ==============================================================================
@@ -321,6 +340,75 @@ def inject_custom_css() -> None:
         .compare-code {
             font-size: 0.82rem;
             color: #64748b;
+        }
+        .holdings-wrap {
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            border-radius: 10px;
+            overflow: hidden;
+            max-height: 350px;
+            overflow-y: auto;
+        }
+        .holdings-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.86rem;
+        }
+        .holdings-table th {
+            text-align: left;
+            padding: 8px 10px;
+            font-weight: 600;
+            opacity: 0.8;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+            background: rgba(148, 163, 184, 0.08);
+        }
+        .holdings-table td {
+            padding: 7px 10px;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+            vertical-align: middle;
+        }
+        .holdings-table tr:last-child td {
+            border-bottom: none;
+        }
+        .holdings-rank {
+            width: 36px;
+            text-align: right;
+            opacity: 0.7;
+        }
+        .holdings-link {
+            color: inherit !important;
+            text-decoration: none;
+            border-bottom: 1px dashed rgba(96, 165, 250, 0.75);
+        }
+        .holdings-link:hover {
+            color: #60a5fa !important;
+            border-bottom-style: solid;
+        }
+        .holdings-bar-cell {
+            width: 120px;
+            white-space: nowrap;
+        }
+        .holdings-bar-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+        }
+        .holdings-bar-bg {
+            flex: 1;
+            height: 7px;
+            background: rgba(148, 163, 184, 0.22);
+            border-radius: 999px;
+            overflow: hidden;
+        }
+        .holdings-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+        }
+        .holdings-pct {
+            font-variant-numeric: tabular-nums;
+            min-width: 44px;
+            text-align: right;
+            font-size: 0.82rem;
         }
         </style>
         """,
@@ -445,6 +533,47 @@ def build_price_chart(price_df: pd.DataFrame, line_color: str, fill_color: str) 
     return fig
 
 
+def render_holdings_table(holdings_df: pd.DataFrame, bar_color: str) -> None:
+    """보유종목 TOP 10 표를 네이버증권 종목 아웃링크와 함께 렌더링합니다."""
+    max_weight = float(max(holdings_df["구성비중(%)"].max(), 10.0))
+    row_html_list: list[str] = []
+
+    for rank, rec in holdings_df.iterrows():
+        name_escaped = html.escape(str(rec["종목명"]))
+        url = str(rec.get("링크") or "").strip()
+        weight = float(rec["구성비중(%)"])
+        bar_pct = min(max((weight / max_weight) * 100.0, 2.0), 100.0)
+
+        if url:
+            name_cell = (
+                f'<a class="holdings-link" href="{html.escape(url, quote=True)}" '
+                f'target="_blank" rel="noopener noreferrer" title="네이버 증권에서 보기">{name_escaped}</a>'
+            )
+        else:
+            name_cell = name_escaped
+
+        row_html_list.append(
+            f"<tr>"
+            f'<td class="holdings-rank">{rank}</td>'
+            f"<td>{name_cell}</td>"
+            f'<td class="holdings-bar-cell">'
+            f'<div class="holdings-bar-wrap">'
+            f'<div class="holdings-bar-bg"><div class="holdings-bar-fill" '
+            f'style="width:{bar_pct:.1f}%;background:{bar_color};"></div></div>'
+            f'<span class="holdings-pct">{weight:.2f}%</span>'
+            f"</div></td></tr>"
+        )
+
+    table_html = (
+        '<div class="holdings-wrap">'
+        '<table class="holdings-table">'
+        '<thead><tr><th class="holdings-rank">순위</th><th>종목명</th><th>구성비중(%)</th></tr></thead>'
+        f"<tbody>{''.join(row_html_list)}</tbody>"
+        "</table></div>"
+    )
+    st.markdown(table_html, unsafe_allow_html=True)
+
+
 def format_fundamental_table(row: pd.Series) -> pd.DataFrame:
     """단일 ETF의 멀티팩터 기초 데이터를 보기 좋은 2열 표로 변환합니다."""
     records = []
@@ -561,10 +690,25 @@ def render_ranking_tab(df: pd.DataFrame, selected_label: str) -> None:
             width="stretch",
         )
 
+    # 화면 표시용 DataFrame 구성: 한글종목명에 네이버증권 종목 페이지 아웃링크 부여
+    # (CSV 다운로드는 원본 view_df를 사용하여 순수 종목명 텍스트 유지)
+    display_df = view_df.copy()
+    if {"한글종목명", "단축코드"}.issubset(display_df.columns):
+        display_df["한글종목명"] = [
+            f"https://stock.naver.com/domestic/stock/{quote(str(code).strip(), safe='')}/price"
+            f"#name={str(name).replace('#', '')}"
+            for code, name in zip(display_df["단축코드"], display_df["한글종목명"])
+        ]
+
     # 컬럼별 표시 포맷 설정
     column_config = {
         "종합순위": st.column_config.NumberColumn("종합순위", format="%d위", width="small"),
-        "한글종목명": st.column_config.TextColumn("한글종목명", width="large"),
+        "한글종목명": st.column_config.LinkColumn(
+            "한글종목명",
+            display_text=r"#name=(.*)$",
+            help="클릭하면 네이버증권 ETF 시세 페이지로 이동합니다.",
+            width="large",
+        ),
         "단축코드": st.column_config.TextColumn("단축코드", width="small"),
         "종합점수": st.column_config.ProgressColumn(
             "종합점수", format="%.2f", min_value=0, max_value=100, width="medium"
@@ -594,7 +738,7 @@ def render_ranking_tab(df: pd.DataFrame, selected_label: str) -> None:
     }
 
     st.dataframe(
-        view_df,
+        display_df,
         width="stretch",
         height=620,
         hide_index=True,
@@ -730,25 +874,12 @@ def render_compare_tab(df: pd.DataFrame) -> None:
                 hide_index=True,
             )
 
-            # 5) 보유종목 TOP 10 (네이버 증권 크롤링)
+            # 5) 보유종목 TOP 10 (네이버 증권 크롤링 + 종목 페이지 아웃링크)
             st.markdown("**보유종목 TOP 10 (네이버 증권)**")
             with st.spinner("보유종목 조회 중..."):
                 holdings_df = fetch_top10_holdings_naver(code)
             if not holdings_df.empty:
-                st.dataframe(
-                    holdings_df,
-                    width="stretch",
-                    height=315,
-                    column_config={
-                        "종목명": st.column_config.TextColumn("종목명", width="medium"),
-                        "구성비중(%)": st.column_config.ProgressColumn(
-                            "구성비중(%)",
-                            format="%.2f%%",
-                            min_value=0.0,
-                            max_value=float(max(holdings_df["구성비중(%)"].max(), 10.0)),
-                        ),
-                    },
-                )
+                render_holdings_table(holdings_df, bar_color=line_color)
             else:
                 st.info("네이버 증권에서 구성종목 정보를 제공하지 않는 ETF입니다.")
 
