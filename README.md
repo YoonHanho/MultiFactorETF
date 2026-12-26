@@ -199,3 +199,47 @@ output/
 3. `fetch_fundamentals(listing_df)`
 
 이후 `providers/__init__.py`의 `create_provider()`에 시장 코드를 등록하고 `--market US`로 실행하면 됩니다.
+
+---
+
+## 인터랙티브 자산배분 시뮬레이터 (MultiFactorETF Dashboard)
+
+도서 독자용 **GBI → MACRO → MP → AP 4단계 멀티팩터 ETF 자산배분 시뮬레이션 대시보드**(`Plotly Dash` + `dash-bootstrap-components`)입니다. 외부 생성형 AI(LLM) API 호출 없이 GitHub Raw URL(`output/latest/`) → 로컬 `output/latest/` → 패키지 내장 `fallback_data/` 순으로 정적 데이터를 자동 로드합니다.
+
+### 1. 로컬 PC 3줄 실행
+
+```bash
+# 패키지 편집 가능 설치 (최초 1회)
+pip install -e .
+
+# 데모 스크립트 실행 (로컬 브라우저 자동 오픈)
+python examples/run_dashboard_demo.py
+```
+
+또는 Python 코드 3줄로 직접 실행할 수 있습니다.
+
+```python
+import MultiFactorETF
+
+dashboard = MultiFactorETF.get_dashboard()
+dashboard.run()
+```
+
+### 2. Google Colab 3줄 실행
+
+Colab / Jupyter Notebook 환경에서는 `dashboard.run()`이 자동으로 `jupyter_mode="inline"`을 감지하여 노트북 셀 내부에 대시보드를 렌더링합니다.
+
+```python
+!pip install -q "git+https://github.com/YoonHanho/MultiFactorETF.git"
+
+import MultiFactorETF
+dashboard = MultiFactorETF.get_dashboard()
+dashboard.run()
+```
+
+### 3. 4단계 시뮬레이션 구성 (GBI → MACRO → MP → AP)
+
+1. **1단계 GBI (투자 목표·성향 진단)**: 투자 목적·성향·기간·금액·계좌유형(`일반계좌` / `ISA/연금저축` / `IRP/DC`) 직접 선택 또는 4문항 간이 서베이 채점 → 멀티팩터 스코어링 모델(`기본형`/`공격형`/`안정형`/`장기형`) 자동 매핑
+2. **2단계 MACRO (거시국면 & What-If 시뮬레이터)**: `macro_latest.json` 기반 4대 축(`growth`, `liquidity`, `credit`, `market_factor`) 시각화, 사전 생성 3줄 시황 해설, 16개 세부 지표 그리드, 원클릭 프리셋(`골디락스`·`스태그플레이션`·`경기 침체`) 및 What-If 슬라이더 제공
+3. **3단계 MP (SAA + TAA 분해 결합)**: 5개 자산군(`해외주식`, `국내주식`, `국내채권`, `해외채권`, `현금성`)에 대해 GBI SAA와 MACRO TAA(±15%p)를 결합하고, `IRP/DC` 선택 시 위험자산(`해외주식 + 국내주식`) 70% 상한 제약 및 합계 100.0% 자동 보장
+4. **4단계 AP (실제 ETF 매칭 & 매수주수 산출)**: `수집오류`·불량/지연 시세 사전 정제, `현금성`(머니마켓/초단기채)과 `국내채권` 중복 배제, 동일 `기초지수명` 중복 제거, 버킷별 Top 5 수동 교체(`custom_overrides`), 5대 평가영역 가중평균 레이더 차트 및 UTF-8-SIG CSV 다운로드 지원

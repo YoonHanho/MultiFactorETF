@@ -1,7 +1,7 @@
 [project]
 name = "etf-multifactor-scoring"
 version = "1.0.0"
-description = "국내상장 ETF 멀티팩터 스코어링 및 일자별 배치 파이프라인 (해외 ETF 확장 지원)"
+description = "국내상장 ETF 멀티팩터 스코어링, 일자별 배치 파이프라인 및 도서 독자용 자산배분 시뮬레이션 대시보드"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -15,8 +15,17 @@ dependencies = [
     "tqdm>=4.66.0",
     "streamlit>=1.38.0",
     "plotly>=5.20.0",
+    "dash>=2.17.0",
+    "dash-bootstrap-components>=1.6.0",
 ]
 
 [build-system]
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["etf_multifactor*", "MultiFactorETF*"]
+
+[tool.setuptools.package-data]
+MultiFactorETF = ["fallback_data/*.json", "fallback_data/*.csv"]
