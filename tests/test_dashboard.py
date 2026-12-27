@@ -107,7 +107,7 @@ def test_dash_e2e_presets_nan_formatting_and_csv_download() -> None:
         assert preset_label in layout_str
     assert "데이터 소스:" in layout_str
     assert "#f8fafc" in layout_str
-    for nav_id in ("btn-goto-macro", "btn-goto-mp", "btn-goto-ap", "btn-goto-gbi"):
+    for nav_id in ("btn-goto-macro", "btn-goto-mp", "btn-goto-ap", "btn-goto-ranking", "btn-goto-compare", "btn-goto-gbi"):
         assert nav_id in layout_str
 
     # 경기 침체 프리셋 콜백 호출 검증
@@ -153,3 +153,35 @@ def test_dash_e2e_presets_nan_formatting_and_csv_download() -> None:
     dl_data = dl_resp.get_json()["response"]["download-ap-csv"]["data"]
     assert dl_data["filename"] == "multifactor_etf_ap_portfolio.csv"
     assert "0043B0" in dl_data["content"] and "TIGER 머니마켓액티브" in dl_data["content"]
+
+
+def test_unified_score_tabs_ranking_and_compare() -> None:
+    """통합 대시보드 Tab 5(ETF 랭킹 순위표) 및 Tab 6(ETF 비교 분석 1×3) 콜백을 검증합니다."""
+    dashboard = MultiFactorETF.get_dashboard(data_source="local", theme="dark")
+
+    cb_by_name = {}
+    for cb_info in dashboard.app.callback_map.values():
+        fn = cb_info.get("callback")
+        if fn is not None:
+            cb_by_name[getattr(fn, "__name__", "")] = getattr(fn, "__wrapped__", fn)
+
+    assert "update_ranking_tab" in cb_by_name
+    assert "update_compare_options" in cb_by_name
+    assert "update_compare_cards" in cb_by_name
+
+    # Tab 5: 자산군별 1위 카드 + 필터링 + 26컬럼 순위표 + 네이버증권 아웃링크
+    top1_cards, caption, table, records = cb_by_name["update_ranking_tab"](
+        "기본형", "국내주식", "", "종합순위", "asc", None, None
+    )
+    assert len(top1_cards) == 4
+    assert "국내주식형" in caption
+    assert len(records) > 0
+    first_code = str(records[0]["단축코드"])
+    assert f"https://stock.naver.com/domestic/stock/{first_code}/price" in str(table)
+
+    # Tab 6: 3슬롯 옵션 생성 및 1×3 카드 렌더링 (오프라인 안전 모드 live=[])
+    opts0, opts1, opts2, v0, v1, v2 = cb_by_name["update_compare_options"]("기본형", "국내주식")
+    assert len(opts0) >= 3 and v0 and v1 and v2
+    cards = cb_by_name["update_compare_cards"]("기본형", "국내주식", v0, v1, v2, [])
+    assert len(cards) == 3
+    assert f"https://stock.naver.com/domestic/stock/{v0}/price" in str(cards[0])

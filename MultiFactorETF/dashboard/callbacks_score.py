@@ -1,0 +1,577 @@
+"""
+통합 대시보드 Tab 5 (ETF 랭킹 순위표) 및 Tab 6 (ETF 비교 분석 1×3) 콜백 모듈.
+
+기존 Streamlit dashboard_app.py의 핵심 기능을 Plotly Dash로 완전 이식했습니다.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import quote
+
+import dash_bootstrap_components as dbc
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from dash import Dash, Input, Output, State, dcc, html, no_update
+
+from ..data_loader import DataLoader
+from .market_api import fetch_1y_price, fetch_top10_holdings
+
+ASSET_GROUPS: tuple[str, ...] = ("국내주식", "해외주식", "국내채권", "해외채권")
+GROUP_LABELS: dict[str, str] = {
+    "국내주식": "국내주식형",
+    "해외주식": "해외주식형",
+    "국내채권": "국내채권형",
+    "해외채권": "해외채권형",
+}
+
+RANKING_COLUMNS: tuple[str, ...] = (
+    "종합순위",
+    "한글종목명",
+    "단축코드",
+    "종합점수",
+    "종합순위퍼센트",
+    "점수_수익성",
+    "점수_안정성",
+    "점수_효율성",
+    "점수_유동성",
+    "점수_분산도",
+    "종가",
+    "거래량",
+    "시가총액",
+    "수익률_1개월",
+    "수익률_3개월",
+    "수익률_6개월",
+    "수익률_12개월",
+    "변동성",
+    "MDD",
+    "샤프지수",
+    "총보수",
+    "추적오차",
+    "괴리율",
+    "상위3종목비중",
+    "상위10종목비중",
+    "편입종목수",
+)
+
+FUNDAMENTAL_METRICS: tuple[tuple[str, str, str], ...] = (
+    ("종가", "원", "{:,.0f}"),
+    ("거래량", "주", "{:,.0f}"),
+    ("시가총액", "억원", "{:,.1f}"),
+    ("수익률_1개월", "%", "{:+.2f}%"),
+    ("수익률_3개월", "%", "{:+.2f}%"),
+    ("수익률_6개월", "%", "{:+.2f}%"),
+    ("수익률_12개월", "%", "{:+.2f}%"),
+    ("변동성", "%", "{:.2f}%"),
+    ("MDD", "%", "{:.2f}%"),
+    ("샤프지수", "", "{:.3f}"),
+    ("총보수", "%", "{:.4f}%"),
+    ("추적오차", "%", "{:.2f}%"),
+    ("괴리율", "%", "{:+.2f}%"),
+    ("상위3종목비중", "%", "{:.2f}%"),
+    ("상위10종목비중", "%", "{:.2f}%"),
+    ("편입종목수", "개", "{:,.0f}"),
+)
+
+RADAR_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("점수_수익성", "수익성"),
+    ("점수_안정성", "안정성"),
+    ("점수_효율성", "효율성"),
+    ("점수_유동성", "유동성"),
+    ("점수_분산도", "분산도"),
+)
+
+COMPARE_COLORS: tuple[tuple[str, str], ...] = (
+    ("#38bdf8", "rgba(56, 189, 248, 0.22)"),
+    ("#22c55e", "rgba(34, 197, 94, 0.22)"),
+    ("#f59e0b", "rgba(245, 158, 11, 0.22)"),
+)
+
+_TOP1_ACCENTS: tuple[str, ...] = ("primary", "info", "success", "warning")
+
+
+def _naver_etf_url(code: str) -> str:
+    return f"https://stock.naver.com/domestic/stock/{quote(str(code).strip(), safe='')}/price"
+
+
+def _build_top1_cards(df: pd.DataFrame, link_cls: str) -> list[dbc.Col]:
+    cols = []
+    for idx, group in enumerate(ASSET_GROUPS):
+        grp_df = df[df["그룹"] == group].dropna(subset=["종합점수"]).sort_values("종합순위")
+        label = GROUP_LABELS[group]
+        accent = _TOP1_ACCENTS[idx % len(_TOP1_ACCENTS)]
+        if grp_df.empty:
+            body: Any = html.Div(f"{label} 데이터 없음", className="text-muted small")
+        else:
+            top1 = grp_df.iloc[0]
+            name = str(top1.get("한글종목약명") or top1.get("한글종목명") or "-")
+            code = str(top1.get("단축코드", "")).strip()
+            score = float(top1.get("종합점수", np.nan))
+            ret12 = top1.get("수익률_12개월", np.nan)
+            mcap = top1.get("시가총액", np.nan)
+            ret_str = f"{float(ret12):+.1f}%" if pd.notna(ret12) else "-"
+            mcap_str = f"{float(mcap):,.0f}억" if pd.notna(mcap) else "-"
+            body = [
+                html.Div(f"{label} 1위 · 총 {len(grp_df)}종목", className="text-muted small mb-1"),
+                html.Div(
+                    html.A(
+                        name,
+                        href=_naver_etf_url(code),
+                        target="_blank",
+                        rel="noopener noreferrer",
+                        className=f"{link_cls} fs-6",
+                    ),
+                    className="text-truncate",
+                    title=name,
+                ),
+                html.Div(f"종목코드 {code}", className="text-muted small mb-1"),
+                html.H4(f"{score:.2f}점", className=f"fw-bold text-{accent} mb-1"),
+                html.Div(f"12M 수익률 {ret_str} · 시총 {mcap_str}", className="text-muted small"),
+            ]
+
+        cols.append(
+            dbc.Col(
+                dbc.Card(
+                    dbc.CardBody(body, className="py-2 px-3"),
+                    className=f"h-100 shadow-sm border-top border-3 border-{accent}",
+                ),
+                xs=12,
+                sm=6,
+                lg=3,
+                className="mb-2",
+            )
+        )
+    return cols
+
+
+def _build_single_radar(row: pd.Series, line_color: str, fill_color: str, template: str, font_color: str) -> go.Figure:
+    labels = [lbl for _, lbl in RADAR_CATEGORIES]
+    values = [float(row[c]) if pd.notna(row.get(c)) else 0.0 for c, _ in RADAR_CATEGORIES]
+    fig = go.Figure(
+        go.Scatterpolar(
+            r=values + [values[0]],
+            theta=labels + [labels[0]],
+            fill="toself",
+            fillcolor=fill_color,
+            line={"color": line_color, "width": 2.5},
+            marker={"size": 5, "color": line_color},
+            hovertemplate="%{theta}: <b>%{r:.1f}점</b><extra></extra>",
+        )
+    )
+    fig.update_layout(
+        template=template,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": font_color},
+        polar={"radialaxis": {"visible": True, "range": [0, 100], "tickvals": [20, 40, 60, 80, 100]}},
+        showlegend=False,
+        height=260,
+        margin={"l": 35, "r": 35, "t": 20, "b": 20},
+    )
+    return fig
+
+
+def _build_single_price_chart(
+    price_df: pd.DataFrame,
+    line_color: str,
+    fill_color: str,
+    template: str,
+    font_color: str,
+) -> go.Figure:
+    fig = go.Figure()
+    if not price_df.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=price_df.index,
+                y=price_df["Close"],
+                mode="lines",
+                line={"color": line_color, "width": 2},
+                fill="tozeroy",
+                fillcolor=fill_color,
+                hovertemplate="%{x|%Y-%m-%d}<br>종가: <b>%{y:,.0f}원</b><extra></extra>",
+            )
+        )
+    else:
+        fig.add_annotation(
+            text="1년 시세 데이터를 불러오지 못했습니다.",
+            xref="paper",
+            yref="paper",
+            x=0.5,
+            y=0.5,
+            showarrow=False,
+            font={"size": 12, "color": "#94a3b8"},
+        )
+    fig.update_layout(
+        template=template,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": font_color},
+        height=230,
+        margin={"l": 10, "r": 10, "t": 12, "b": 15},
+        xaxis={"showgrid": False, "tickformat": "%y.%m"},
+        yaxis={"tickformat": ","},
+        showlegend=False,
+    )
+    return fig
+
+
+def _build_fundamental_table(row: pd.Series) -> dbc.Table:
+    rows = []
+    for col, unit, fmt in FUNDAMENTAL_METRICS:
+        val = row.get(col, np.nan)
+        if pd.isna(val):
+            display = "-"
+        else:
+            formatted = fmt.format(float(val))
+            display = formatted if formatted.endswith(unit) or not unit else f"{formatted} {unit}"
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(col, className="small text-muted"),
+                    html.Td(display, className="small fw-semibold text-end"),
+                ]
+            )
+        )
+    return dbc.Table(
+        [html.Tbody(rows)],
+        bordered=False,
+        hover=True,
+        size="sm",
+        className="mb-0",
+    )
+
+
+def _build_holdings_table(holdings_df: pd.DataFrame, bar_color: str, link_cls: str) -> Any:
+    if holdings_df.empty:
+        return dbc.Alert("네이버 증권에서 구성종목 정보를 제공하지 않는 ETF입니다.", color="secondary", className="py-2 small mb-0")
+
+    max_w = float(max(holdings_df["구성비중(%)"].max(), 10.0))
+    rows = []
+    for rank, rec in holdings_df.iterrows():
+        name = str(rec["종목명"])
+        url = str(rec.get("링크") or "").strip()
+        weight = float(rec["구성비중(%)"])
+        pct_width = min(max((weight / max_w) * 100.0, 4.0), 100.0)
+        name_cell: Any = (
+            html.A(name, href=url, target="_blank", rel="noopener noreferrer", className=link_cls)
+            if url
+            else name
+        )
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(str(rank), className="small text-muted text-end", style={"width": "32px"}),
+                    html.Td(name_cell, className="small"),
+                    html.Td(
+                        html.Div(
+                            [
+                                html.Div(
+                                    html.Div(
+                                        style={
+                                            "width": f"{pct_width:.1f}%",
+                                            "height": "6px",
+                                            "backgroundColor": bar_color,
+                                            "borderRadius": "999px",
+                                        }
+                                    ),
+                                    style={
+                                        "flex": "1",
+                                        "height": "6px",
+                                        "backgroundColor": "rgba(148, 163, 184, 0.25)",
+                                        "borderRadius": "999px",
+                                        "overflow": "hidden",
+                                    },
+                                ),
+                                html.Span(f"{weight:.2f}%", className="small text-end ms-2", style={"minWidth": "46px"}),
+                            ],
+                            className="d-flex align-items-center",
+                        ),
+                        style={"width": "130px"},
+                    ),
+                ]
+            )
+        )
+
+    return html.Div(
+        dbc.Table(
+            [
+                html.Thead(html.Tr([html.Th("순위", className="small text-end"), html.Th("종목명", className="small"), html.Th("비중", className="small text-end")])),
+                html.Tbody(rows),
+            ],
+            bordered=False,
+            hover=True,
+            size="sm",
+            className="mb-0",
+        ),
+        style={"maxHeight": "320px", "overflowY": "auto"},
+    )
+
+
+def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> None:
+    """Tab 5 (ETF 랭킹 순위표) 및 Tab 6 (ETF 비교 분석) 콜백을 등록합니다."""
+    plotly_template = "plotly_dark" if theme == "dark" else "plotly_white"
+    font_color = "#f8fafc" if theme == "dark" else "#1e293b"
+    link_cls = (
+        "link-info text-decoration-none fw-semibold"
+        if theme == "dark"
+        else "link-primary text-decoration-none fw-semibold"
+    )
+
+    # 1. Tab 5: ETF 랭킹 순위표 (자산군별 1위 카드 + 필터/검색/정렬 + 26컬럼 테이블)
+    @app.callback(
+        Output("ranking-top1-row", "children"),
+        Output("ranking-summary-caption", "children"),
+        Output("ranking-table-container", "children"),
+        Output("store-ranking-records", "data"),
+        Input("ranking-model", "value"),
+        Input("ranking-group", "value"),
+        Input("ranking-search", "value"),
+        Input("ranking-sort-col", "value"),
+        Input("ranking-sort-order", "value"),
+        Input("ranking-min-score", "value"),
+        Input("ranking-max-fee", "value"),
+    )
+    def update_ranking_tab(
+        model_name: str,
+        selected_group: str,
+        keyword: str | None,
+        sort_col: str,
+        sort_order: str,
+        min_score: float | None,
+        max_fee: float | None,
+    ) -> tuple[Any, str, Any, list[dict[str, Any]]]:
+        df = loader.load_etf_scores(model_name or "기본형")
+        top1_cards = _build_top1_cards(df, link_cls)
+
+        grp_df = df[df["그룹"] == selected_group].copy()
+        available_cols = [c for c in RANKING_COLUMNS if c in grp_df.columns]
+        view_df = grp_df[available_cols].copy()
+
+        kw = (keyword or "").strip()
+        if kw:
+            mask = (
+                view_df["한글종목명"].astype(str).str.contains(kw, case=False, na=False)
+                | view_df["단축코드"].astype(str).str.contains(kw, case=False, na=False)
+            )
+            view_df = view_df[mask]
+
+        if min_score is not None and "종합점수" in view_df.columns:
+            view_df = view_df[pd.to_numeric(view_df["종합점수"], errors="coerce").fillna(-1) >= float(min_score)]
+        if max_fee is not None and "총보수" in view_df.columns:
+            view_df = view_df[pd.to_numeric(view_df["총보수"], errors="coerce").fillna(999) <= float(max_fee)]
+
+        valid_sort = sort_col if sort_col in view_df.columns else "종합순위"
+        ascending = sort_order == "asc"
+        view_df = view_df.sort_values(by=valid_sort, ascending=ascending, na_position="last").reset_index(drop=True)
+
+        caption = (
+            f"[{model_name}] {GROUP_LABELS.get(selected_group, selected_group)} "
+            f"총 {len(grp_df)}종목 중 {len(view_df)}종목 표시 (상위 최대 150종목 렌더링 · CSV는 필터 전체 저장)"
+        )
+
+        # 대용량 테이블 렌더링 성능 보호를 위해 화면은 최대 150행, CSV는 전체 필터 결과 제공
+        render_df = view_df.head(150)
+        table_rows = []
+        for _, row in render_df.iterrows():
+            code_str = str(row.get("단축코드", "")).strip()
+            cells = []
+            for col in available_cols:
+                val = row.get(col)
+                if pd.isna(val):
+                    txt = "-"
+                elif col in ("종합순위", "종가", "거래량", "편입종목수"):
+                    txt = f"{int(round(float(val))):,}"
+                elif col in ("종합점수", "종합순위퍼센트", "점수_수익성", "점수_안정성", "점수_효율성", "점수_유동성", "점수_분산도", "수익률_1개월", "수익률_3개월", "수익률_6개월", "수익률_12개월", "변동성", "MDD", "추적오차", "괴리율", "상위3종목비중", "상위10종목비중"):
+                    txt = f"{float(val):.2f}"
+                elif col == "시가총액":
+                    txt = f"{float(val):,.1f}"
+                elif col in ("샤프지수", "총보수"):
+                    txt = f"{float(val):.3f}"
+                else:
+                    txt = str(val)
+
+                if col == "한글종목명":
+                    cell_node: Any = (
+                        html.A(
+                            txt,
+                            href=_naver_etf_url(code_str),
+                            target="_blank",
+                            rel="noopener noreferrer",
+                            className=link_cls,
+                            title=f"네이버증권에서 {txt} ({code_str}) 시세 보기",
+                        )
+                        if code_str
+                        else txt
+                    )
+                    cells.append(html.Td(cell_node, className="text-nowrap"))
+                elif col == "단축코드":
+                    cells.append(html.Td(txt, className="text-nowrap"))
+                else:
+                    cells.append(html.Td(txt, className="text-end text-nowrap"))
+            table_rows.append(html.Tr(cells))
+
+        table = dbc.Table(
+            [
+                html.Thead(html.Tr([html.Th(c, className="text-nowrap small") for c in available_cols])),
+                html.Tbody(table_rows),
+            ],
+            bordered=True,
+            hover=True,
+            size="sm",
+            className="mb-0 small",
+        )
+        return top1_cards, caption, table, view_df.to_dict("records")
+
+    # 2. Tab 5: 랭킹 CSV 다운로드
+    @app.callback(
+        Output("download-ranking-csv", "data"),
+        Input("btn-download-ranking", "n_clicks"),
+        State("store-ranking-records", "data"),
+        State("ranking-model", "value"),
+        State("ranking-group", "value"),
+        prevent_initial_call=True,
+    )
+    def download_ranking_csv(
+        _n: int | None,
+        records: list[dict[str, Any]] | None,
+        model_name: str,
+        group: str,
+    ) -> Any:
+        if not records:
+            return no_update
+        df = pd.DataFrame(records)
+        filename = f"etf_ranking_{group}_{model_name}.csv"
+        return dcc.send_data_frame(df.to_csv, filename, index=False, encoding="utf-8-sig")
+
+    # 3. Tab 6: 비교 대상 ETF 3개 드롭다운 옵션 및 기본값(1~3위) 갱신
+    @app.callback(
+        Output("compare-slot-0", "options"),
+        Output("compare-slot-1", "options"),
+        Output("compare-slot-2", "options"),
+        Output("compare-slot-0", "value"),
+        Output("compare-slot-1", "value"),
+        Output("compare-slot-2", "value"),
+        Input("compare-model", "value"),
+        Input("compare-group", "value"),
+    )
+    def update_compare_options(model_name: str, selected_group: str) -> tuple[Any, ...]:
+        df = loader.load_etf_scores(model_name or "기본형")
+        grp_df = (
+            df[df["그룹"] == selected_group]
+            .dropna(subset=["종합점수"])
+            .sort_values("종합순위")
+            .reset_index(drop=True)
+        )
+        opts = []
+        for _, row in grp_df.iterrows():
+            rank_str = f"{int(row['종합순위'])}위" if pd.notna(row.get("종합순위")) else "-"
+            name = str(row.get("한글종목약명") or row.get("한글종목명") or "")
+            code = str(row["단축코드"]).strip()
+            opts.append({"label": f"{rank_str} | [{code}] {name}", "value": code})
+
+        defaults = [opts[min(i, len(opts) - 1)]["value"] if opts else None for i in range(3)]
+        return opts, opts, opts, defaults[0], defaults[1], defaults[2]
+
+    # 4. Tab 6: 1×3 ETF 비교 분석 카드 렌더링
+    @app.callback(
+        Output("compare-cards-row", "children"),
+        Input("compare-model", "value"),
+        Input("compare-group", "value"),
+        Input("compare-slot-0", "value"),
+        Input("compare-slot-1", "value"),
+        Input("compare-slot-2", "value"),
+        Input("compare-live-fetch", "value"),
+    )
+    def update_compare_cards(
+        model_name: str,
+        selected_group: str,
+        code0: str | None,
+        code1: str | None,
+        code2: str | None,
+        live_opts: list[str] | None,
+    ) -> list[dbc.Col]:
+        df = loader.load_etf_scores(model_name or "기본형")
+        grp_df = df[df["그룹"] == selected_group].copy()
+        fetch_live = "live" in set(live_opts or [])
+
+        cols = []
+        for i, code in enumerate((code0, code1, code2)):
+            line_color, fill_color = COMPARE_COLORS[i]
+            hit = grp_df[grp_df["단축코드"] == str(code)] if code else pd.DataFrame()
+            if hit.empty:
+                cols.append(
+                    dbc.Col(
+                        dbc.Alert(f"ETF {i + 1}을 선택해 주세요.", color="secondary", className="small"),
+                        lg=4,
+                        className="mb-3",
+                    )
+                )
+                continue
+
+            row = hit.iloc[0]
+            code_str = str(row["단축코드"]).strip()
+            short_name = str(row.get("한글종목약명") or row.get("한글종목명") or code_str)
+            issuer = str(row.get("운용사") or "")
+
+            rank_val = f"{int(row['종합순위'])}위" if pd.notna(row.get("종합순위")) else "-"
+            score_val = f"{float(row['종합점수']):.2f}" if pd.notna(row.get("종합점수")) else "-"
+            pct_val = f"{float(row['종합순위퍼센트']):.1f}%" if pd.notna(row.get("종합순위퍼센트")) else "-"
+
+            radar_fig = _build_single_radar(row, line_color, fill_color, plotly_template, font_color)
+
+            if fetch_live:
+                price_df = fetch_1y_price(code_str)
+                holdings_df = fetch_top10_holdings(code_str)
+                price_section: Any = dcc.Graph(
+                    figure=_build_single_price_chart(price_df, line_color, fill_color, plotly_template, font_color),
+                    config={"displayModeBar": False},
+                )
+                holdings_section: Any = _build_holdings_table(holdings_df, line_color, link_cls)
+            else:
+                price_section = dbc.Alert("실시간 시세 조회가 꺼져 있습니다.", color="secondary", className="py-2 small mb-0")
+                holdings_section = dbc.Alert("실시간 보유종목 조회가 꺼져 있습니다.", color="secondary", className="py-2 small mb-0")
+
+            card = dbc.Card(
+                [
+                    dbc.CardHeader(
+                        [
+                            html.A(
+                                short_name,
+                                href=_naver_etf_url(code_str),
+                                target="_blank",
+                                rel="noopener noreferrer",
+                                className=f"{link_cls} fs-6 d-block text-truncate",
+                            ),
+                            html.Div(f"[{code_str}] {issuer}", className="small text-muted"),
+                        ],
+                        style={"borderLeft": f"5px solid {line_color}"},
+                    ),
+                    dbc.CardBody(
+                        [
+                            dbc.Row(
+                                [
+                                    dbc.Col([html.Div("종합순위", className="small text-muted"), html.H5(rank_val, className="fw-bold mb-0")], width=4),
+                                    dbc.Col([html.Div("종합점수", className="small text-muted"), html.H5(score_val, className="fw-bold mb-0 text-info")], width=4),
+                                    dbc.Col([html.Div("순위퍼센트", className="small text-muted"), html.H5(pct_val, className="fw-bold mb-0")], width=4),
+                                ],
+                                className="text-center mb-3",
+                            ),
+                            html.Div("멀티팩터 점수 레이다 차트", className="small fw-semibold mb-1"),
+                            dcc.Graph(figure=radar_fig, config={"displayModeBar": False}),
+                            html.Hr(className="my-2"),
+                            html.Div("최근 1년 주가 추이 (네이버 증권)", className="small fw-semibold mb-1"),
+                            price_section,
+                            html.Hr(className="my-2"),
+                            html.Div("멀티팩터 기초 데이터 (16개 지표)", className="small fw-semibold mb-1"),
+                            html.Div(_build_fundamental_table(row), style={"maxHeight": "280px", "overflowY": "auto"}),
+                            html.Hr(className="my-2"),
+                            html.Div("보유종목 TOP 10 (네이버 증권)", className="small fw-semibold mb-1"),
+                            holdings_section,
+                        ]
+                    ),
+                ],
+                className="h-100 shadow-sm",
+            )
+            cols.append(dbc.Col(card, lg=4, className="mb-3"))
+        return cols

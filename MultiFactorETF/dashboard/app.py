@@ -20,6 +20,7 @@ from dash import Dash
 
 from ..data_loader import DataLoader, SourceMode
 from .callbacks import register_callbacks
+from .callbacks_score import register_score_callbacks
 from .layout import build_layout
 
 ThemeMode = Literal["dark", "light"]
@@ -93,7 +94,7 @@ class DashboardApp:
             name="MultiFactorETF",
             external_stylesheets=[stylesheet],
             suppress_callback_exceptions=True,
-            title="MultiFactorETF 자산배분 시뮬레이터",
+            title="MultiFactorETF 통합 대시보드",
         )
         self.app.layout = build_layout(
             macro_data=self.macro_data,
@@ -102,6 +103,7 @@ class DashboardApp:
             theme=self.theme,
         )
         register_callbacks(self.app, self.loader, theme=self.theme)
+        register_score_callbacks(self.app, self.loader, theme=self.theme)
 
     @property
     def server(self):

@@ -13,11 +13,23 @@
 ```text
 .
 ├── run_batch.py                  # 일자별 배치 실행 CLI 엔트리포인트
-├── dashboard_app.py              # Streamlit 기반 ETF 멀티팩터 대시보드 (독립 실행)
-├── pyproject.toml                # 프로젝트 메타데이터 및 의존성 정의
+├── dashboard_app.py              # 통합 Plotly Dash 대시보드 실행 래퍼 (python dashboard_app.py)
+├── pyproject.toml                # 프로젝트 메타데이터 및 통합 패키지 의존성 정의
 ├── requirements.txt              # pip 의존성 목록
-├── README.md                     # 프로젝트 문서
-└── etf_multifactor/
+├── README.md                     # 프로젝트 통합 가이드
+├── DASHBOARD_SPEC.md             # 통합 대시보드 아키텍처 · 스키마 · 6개 탭 상세 명세
+├── MultiFactorETF/               # 통합 대시보드 및 자산배분 시뮬레이터 패키지 (3줄 실행 API)
+│   ├── data_loader.py            # GitHub Raw -> Local -> Fallback 3단계 정적 로더
+│   ├── engine/                   # GBI · MACRO · MP · AP 백엔드 엔진
+│   ├── dashboard/                # Plotly Dash 6개 탭 UI · 콜백 · 네이버 시세/보유종목 API
+│   └── fallback_data/            # 오프라인 내장 스냅샷 (macro_latest.json, 4개 모델 CSV)
+├── examples/
+│   └── run_dashboard_demo.py     # 3줄 실행 데모 스크립트
+├── scripts/
+│   ├── macro_generation_prompt.md # Gemini 검색 기반 macro_latest.json 원샷 생성 프롬프트
+│   └── validate_macro.py         # macro_latest.json 스키마 자동 검증 CLI
+├── tests/                        # pytest 자동 회귀 테스트 (엔진 · 통합 대시보드 · 스키마)
+└── etf_multifactor/              # 일자별 배치 데이터 수집 · 멀티팩터 스코어링 코어 패키지
     ├── __init__.py
     ├── config.py                 # 15개 지표 명세, 4개 모델 비중, 파이프라인 설정
     ├── metrics.py                # 시세 기반 지표 계산 (시가총액, 거래대금, 수익률, 변동성, MDD, 샤프지수)
@@ -157,18 +169,54 @@ master_df, scores = pipeline.run(models=["기본형", "공격형", "안정형", 
 aggressive_df = calculate_multifactor_score(master_df, model_name="공격형")
 ```
 
-### 4. ETF 멀티팩터 대시보드 실행 (Streamlit)
+### 4. 통합 멀티팩터 ETF 대시보드 실행 (Plotly Dash)
 
-`output/` 폴더에 생성된 스코어 CSV 파일을 소스로 하는 독립 대시보드입니다.
+기존 Streamlit 기반 `<ETF Score 대시보드>`와 `<자산배분 시뮬레이터>`를 **하나의 Plotly Dash 통합 대시보드(6개 탭)**로 통합했습니다. 로컬 PC, Jupyter Notebook, Google Colab 어디서나 동일한 3줄 코드로 실행됩니다.
 
 ```bash
-# 대시보드 실행 (브라우저 자동 오픈)
-streamlit run dashboard_app.py
+# 방법 1) 통합 래퍼 실행
+python dashboard_app.py
+
+# 방법 2) 3줄 데모 스크립트 실행
+python examples/run_dashboard_demo.py
 ```
 
-- **공통 영역**: `output/` 폴더 내 모델·일자별 CSV 파일 선택 필터 + 4개 자산군(국내주식형/해외주식형/국내채권형/해외채권형) 1위 ETF 상단 카드
-- **탭 1 `<ETF 랭킹 순위표>`**: 자산군 필터, 26개 지정 컬럼 순위표, 컬럼별 정렬·범위 필터, 스크롤 및 필터 결과 CSV 다운로드
-- **탭 2 `<ETF 비교 분석>`**: 자산군 내 3개 ETF 선택(1×3 배열) → 종합순위/점수/퍼센트, 5개 영역 레이다 차트, FinanceDataReader 1년 주가 차트, 멀티팩터 기초 데이터, 네이버 증권 보유종목 TOP 10
+```python
+# 방법 3) Python / Jupyter / Google Colab 3줄 실행
+import MultiFactorETF
+dashboard = MultiFactorETF.get_dashboard()
+dashboard.run()
+```
+
+- **Google Colab 설치 및 실행**:
+  ```python
+  !pip install -q "git+https://github.com/YoonHanho/MultiFactorETF.git"
+
+  import MultiFactorETF
+  dashboard = MultiFactorETF.get_dashboard()
+  dashboard.run()
+  ```
+- **통합 6개 탭 구성**:
+  1. **`1. GBI (투자목표·성향)`**: 직접 선택 또는 4문항 간이 서베이 채점, 계좌유형(`일반계좌` / `ISA/연금저축` / `IRP/DC`), 멀티팩터 스코어링 모델 자동 매핑
+  2. **`2. MACRO (거시국면·What-If)`**: `macro_latest.json` 4대 축 시각화, 사전 생성 3줄 시황 해설, 16개 세부 지표, 원클릭 프리셋(`골디락스`·`스태그플레이션`·`경기 침체`) 및 What-If 슬라이더
+  3. **`3. MP (SAA+TAA 자산배분)`**: 5개 버킷(`해외주식`, `국내주식`, `국내채권`, `해외채권`, `현금성`) SAA+TAA 분해 결합, `IRP/DC` 위험자산 70% 상한 제약 자동 적용
+  4. **`4. AP (실제 ETF 매칭)`**: `수집오류`·불량/지연 시세 사전 정제, `현금성`·`국내채권` 중복 배제, `기초지수명` 중복 제거, 버킷별 Top 5 수동 교체, 네이버증권 아웃링크, 5대 평가영역 레이더 및 CSV 다운로드
+  5. **`5. ETF 랭킹 순위표`**: 4개 자산군별 1위 ETF 카드, 모델·자산군·검색·정렬·점수/보수 필터, 26개 지정 컬럼 순위표(네이버증권 아웃링크 포함) 및 CSV 다운로드
+  6. **`6. ETF 비교 분석 (1×3)`**: 자산군 내 3개 ETF 병렬 선택 → 종합순위/점수/퍼센트, 5개 영역 레이다 차트, 네이버증권 최근 1년 주가 차트, 16개 기초 지표, 네이버증권 보유종목 TOP 10(국내·해외 종목 아웃링크)
+
+### 5. `macro_latest.json` 갱신 · 스키마 검증 및 테스트
+
+거시경제 스냅샷은 대시보드 런타임에서 외부 LLM API를 호출하지 않고, 사전 생성 프롬프트로 갱신한 뒤 스키마 검증을 거쳐 정적 파일로 반영합니다.
+
+```bash
+# 1) scripts/macro_generation_prompt.md 프롬프트로 생성 후 output/latest/ 및 fallback_data/ 저장
+# 2) macro_latest.json 스키마 검증
+python scripts/validate_macro.py output/latest/macro_latest.json
+python scripts/validate_macro.py MultiFactorETF/fallback_data/macro_latest.json
+
+# 3) 전체 엔진 · 통합 대시보드 · 스키마 자동 테스트
+pytest tests -v
+```
 
 ---
 
@@ -200,62 +248,4 @@ output/
 
 이후 `providers/__init__.py`의 `create_provider()`에 시장 코드를 등록하고 `--market US`로 실행하면 됩니다.
 
----
-
-## 인터랙티브 자산배분 시뮬레이터 (MultiFactorETF Dashboard)
-
-도서 독자용 **GBI → MACRO → MP → AP 4단계 멀티팩터 ETF 자산배분 시뮬레이션 대시보드**(`Plotly Dash` + `dash-bootstrap-components`)입니다. 외부 생성형 AI(LLM) API 호출 없이 GitHub Raw URL(`output/latest/`) → 로컬 `output/latest/` → 패키지 내장 `fallback_data/` 순으로 정적 데이터를 자동 로드합니다.
-
-### 1. 로컬 PC 3줄 실행
-
-```bash
-# 패키지 편집 가능 설치 (최초 1회)
-pip install -e .
-
-# 데모 스크립트 실행 (로컬 브라우저 자동 오픈)
-python examples/run_dashboard_demo.py
-```
-
-또는 Python 코드 3줄로 직접 실행할 수 있습니다.
-
-```python
-import MultiFactorETF
-
-dashboard = MultiFactorETF.get_dashboard()
-dashboard.run()
-```
-
-### 2. Google Colab 3줄 실행
-
-Colab / Jupyter Notebook 환경에서는 `dashboard.run()`이 자동으로 `jupyter_mode="inline"`을 감지하여 노트북 셀 내부에 대시보드를 렌더링합니다.
-
-```python
-!pip install -q "git+https://github.com/YoonHanho/MultiFactorETF.git"
-
-import MultiFactorETF
-dashboard = MultiFactorETF.get_dashboard()
-dashboard.run()
-```
-
-### 3. 4단계 시뮬레이션 구성 (GBI → MACRO → MP → AP)
-
-1. **1단계 GBI (투자 목표·성향 진단)**: 투자 목적·성향·기간·금액·계좌유형(`일반계좌` / `ISA/연금저축` / `IRP/DC`) 직접 선택 또는 4문항 간이 서베이 채점 → 멀티팩터 스코어링 모델(`기본형`/`공격형`/`안정형`/`장기형`) 자동 매핑
-2. **2단계 MACRO (거시국면 & What-If 시뮬레이터)**: `macro_latest.json` 기반 4대 축(`growth`, `liquidity`, `credit`, `market_factor`) 시각화, 사전 생성 3줄 시황 해설, 16개 세부 지표 그리드, 원클릭 프리셋(`골디락스`·`스태그플레이션`·`경기 침체`) 및 What-If 슬라이더 제공
-3. **3단계 MP (SAA + TAA 분해 결합)**: 5개 자산군(`해외주식`, `국내주식`, `국내채권`, `해외채권`, `현금성`)에 대해 GBI SAA와 MACRO TAA(±15%p)를 결합하고, `IRP/DC` 선택 시 위험자산(`해외주식 + 국내주식`) 70% 상한 제약 및 합계 100.0% 자동 보장
-4. **4단계 AP (실제 ETF 매칭 & 매수주수 산출)**: `수집오류`·불량/지연 시세 사전 정제, `현금성`(머니마켓/초단기채)과 `국내채권` 중복 배제, 동일 `기초지수명` 중복 제거, 버킷별 Top 5 수동 교체(`custom_overrides`), 5대 평가영역 가중평균 레이더 차트 및 UTF-8-SIG CSV 다운로드 지원
-
-### 4. `macro_latest.json` 갱신 · 스키마 검증 및 테스트
-
-거시경제 스냅샷은 대시보드 런타임에서 LLM API를 호출하지 않고, 사전 생성 프롬프트로 갱신한 뒤 스키마 검증을 거쳐 정적 파일로 반영합니다.
-
-1. **원샷 생성**: `scripts/macro_generation_prompt.md`의 Gemini 검색 기반 프롬프트로 최신 `macro_latest.json` 생성 후 `output/latest/macro_latest.json` 및 `MultiFactorETF/fallback_data/macro_latest.json`에 저장
-2. **스키마 검증 및 전체 회귀 테스트**:
-
-```bash
-# macro_latest.json 스키마 단독 검증
-python scripts/validate_macro.py output/latest/macro_latest.json
-python scripts/validate_macro.py MultiFactorETF/fallback_data/macro_latest.json
-
-# 전체 엔진 · 대시보드 · 스키마 자동 테스트
-pytest tests -v
-```
+> 통합 대시보드의 상세 스키마, 엔진 수식, 6개 탭 명세는 [DASHBOARD_SPEC.md](DASHBOARD_SPEC.md)를 참고하세요.

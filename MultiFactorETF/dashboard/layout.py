@@ -12,6 +12,7 @@ from dash import dcc, html
 from ..data_loader import SUPPORTED_MODELS
 from ..engine.gbi import ACCOUNT_TYPES, GOALS, HORIZONS, RISK_PROFILES, SURVEY_QUESTIONS
 from ..engine.mp_engine import ASSET_BUCKETS
+from .callbacks_score import ASSET_GROUPS, GROUP_LABELS, RANKING_COLUMNS
 
 _SIGNAL_BADGE_COLOR: dict[str, str] = {
     "positive": "success",
@@ -48,11 +49,11 @@ def _build_header(
                     dbc.Col(
                         [
                             html.H3(
-                                "MultiFactorETF 자산배분 시뮬레이션 대시보드",
+                                "MultiFactorETF 통합 대시보드",
                                 className="mb-1 fw-bold",
                             ),
                             html.Div(
-                                "GBI(투자성향) → MACRO(거시국면) → MP(자산배분) → AP(실제 ETF 매칭)",
+                                "자산배분 시뮬레이터 (GBI → MACRO → MP → AP) · ETF 멀티팩터 랭킹 & 1×3 비교 분석",
                                 className="text-muted small",
                             ),
                         ],
@@ -607,9 +608,8 @@ def _build_ap_tab() -> html.Div:
         [
             _build_tab_top_nav(
                 "Stage 4 · 실제 ETF 매칭 및 매수주수 산출 (AP)",
-                "1단계: GBI 처음으로 이동 ↺",
-                "btn-goto-gbi",
-                btn_color="outline-secondary",
+                "5단계: ETF 랭킹 순위표로 이동 →",
+                "btn-goto-ranking",
             ),
             dbc.Card(
                 [
@@ -767,17 +767,286 @@ def _build_ap_tab() -> html.Div:
     )
 
 
+def _build_ranking_tab() -> html.Div:
+    """Tab 5: <ETF 랭킹 순위표> 레이아웃 (자산군별 1위 카드 + 필터/정렬/검색 + 26컬럼 표)."""
+    return html.Div(
+        [
+            _build_tab_top_nav(
+                "Stage 5 · ETF 멀티팩터 랭킹 순위표 (자산군별 1위 카드 · 26개 지표)",
+                "6단계: ETF 1×3 비교 분석으로 이동 →",
+                "btn-goto-compare",
+            ),
+            dbc.Row(id="ranking-top1-row", className="mb-3"),
+            dbc.Card(
+                [
+                    dbc.CardHeader("랭킹 필터 · 검색 · 정렬"),
+                    dbc.CardBody(
+                        [
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        [
+                                            html.Label("스코어링 모델", className="small fw-semibold"),
+                                            dcc.Dropdown(
+                                                id="ranking-model",
+                                                options=[{"label": m, "value": m} for m in SUPPORTED_MODELS],
+                                                value="기본형",
+                                                clearable=False,
+                                                className="text-dark",
+                                            ),
+                                        ],
+                                        md=2,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("자산군 그룹", className="small fw-semibold d-block"),
+                                            dbc.RadioItems(
+                                                id="ranking-group",
+                                                options=[
+                                                    {"label": GROUP_LABELS[g], "value": g}
+                                                    for g in ASSET_GROUPS
+                                                ],
+                                                value="국내주식",
+                                                inline=True,
+                                                className="small mt-1",
+                                            ),
+                                        ],
+                                        md=5,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("종목명 / 단축코드 검색", className="small fw-semibold"),
+                                            dbc.Input(
+                                                id="ranking-search",
+                                                type="text",
+                                                placeholder="예: 미국배당, 360750, 머니마켓",
+                                                debounce=True,
+                                            ),
+                                        ],
+                                        md=3,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("내보내기", className="small fw-semibold d-block"),
+                                            dbc.Button(
+                                                "랭킹 CSV 다운로드",
+                                                id="btn-download-ranking",
+                                                color="success",
+                                                size="sm",
+                                                className="w-100 mt-1",
+                                            ),
+                                            dcc.Download(id="download-ranking-csv"),
+                                        ],
+                                        md=2,
+                                        className="mb-2",
+                                    ),
+                                ],
+                                align="center",
+                            ),
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        [
+                                            html.Label("정렬 기준 컬럼", className="small fw-semibold"),
+                                            dcc.Dropdown(
+                                                id="ranking-sort-col",
+                                                options=[{"label": c, "value": c} for c in RANKING_COLUMNS],
+                                                value="종합순위",
+                                                clearable=False,
+                                                className="text-dark small",
+                                            ),
+                                        ],
+                                        md=3,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("정렬 방향", className="small fw-semibold d-block"),
+                                            dbc.RadioItems(
+                                                id="ranking-sort-order",
+                                                options=[
+                                                    {"label": "오름차순", "value": "asc"},
+                                                    {"label": "내림차순", "value": "desc"},
+                                                ],
+                                                value="asc",
+                                                inline=True,
+                                                className="small mt-1",
+                                            ),
+                                        ],
+                                        md=3,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("최소 종합점수", className="small fw-semibold"),
+                                            dbc.Input(
+                                                id="ranking-min-score",
+                                                type="number",
+                                                placeholder="예: 50",
+                                                min=0,
+                                                max=100,
+                                                step=1,
+                                            ),
+                                        ],
+                                        md=3,
+                                        className="mb-2",
+                                    ),
+                                    dbc.Col(
+                                        [
+                                            html.Label("최대 총보수 (%)", className="small fw-semibold"),
+                                            dbc.Input(
+                                                id="ranking-max-fee",
+                                                type="number",
+                                                placeholder="예: 0.5",
+                                                min=0,
+                                                max=5,
+                                                step=0.05,
+                                            ),
+                                        ],
+                                        md=3,
+                                        className="mb-2",
+                                    ),
+                                ],
+                                align="center",
+                            ),
+                        ]
+                    ),
+                ],
+                className="mb-3 shadow-sm",
+            ),
+            dbc.Card(
+                [
+                    dbc.CardHeader(html.Span(id="ranking-summary-caption", className="small fw-semibold")),
+                    dbc.CardBody(
+                        html.Div(
+                            id="ranking-table-container",
+                            style={"overflowX": "auto", "maxHeight": "620px", "overflowY": "auto"},
+                        )
+                    ),
+                ],
+                className="shadow-sm mb-4",
+            ),
+        ],
+        className="pt-3",
+    )
+
+
+def _build_compare_tab() -> html.Div:
+    """Tab 6: <ETF 비교 분석> 1×3 병렬 비교 레이아웃."""
+    return html.Div(
+        [
+            _build_tab_top_nav(
+                "Stage 6 · ETF 1×3 비교 분석 (레이다 · 1년 주가 · 기초데이터 · 보유종목 TOP 10)",
+                "1단계: GBI 처음으로 이동 ↺",
+                "btn-goto-gbi",
+                btn_color="outline-secondary",
+            ),
+            dbc.Card(
+                dbc.CardBody(
+                    [
+                        dbc.Row(
+                            [
+                                dbc.Col(
+                                    [
+                                        html.Label("스코어링 모델", className="small fw-semibold"),
+                                        dcc.Dropdown(
+                                            id="compare-model",
+                                            options=[{"label": m, "value": m} for m in SUPPORTED_MODELS],
+                                            value="기본형",
+                                            clearable=False,
+                                            className="text-dark",
+                                        ),
+                                    ],
+                                    md=3,
+                                    className="mb-2",
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("비교 대상 자산군", className="small fw-semibold d-block"),
+                                        dbc.RadioItems(
+                                            id="compare-group",
+                                            options=[
+                                                {"label": GROUP_LABELS[g], "value": g}
+                                                for g in ASSET_GROUPS
+                                            ],
+                                            value="국내주식",
+                                            inline=True,
+                                            className="small mt-1",
+                                        ),
+                                    ],
+                                    md=6,
+                                    className="mb-2",
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("실시간 외부 조회", className="small fw-semibold d-block"),
+                                        dbc.Checklist(
+                                            id="compare-live-fetch",
+                                            options=[{"label": "1년 주가 · 보유종목 TOP 10 조회", "value": "live"}],
+                                            value=["live"],
+                                            switch=True,
+                                            className="small mt-1",
+                                        ),
+                                    ],
+                                    md=3,
+                                    className="mb-2",
+                                ),
+                            ],
+                            align="center",
+                        ),
+                        dbc.Row(
+                            [
+                                dbc.Col(
+                                    [
+                                        html.Label("ETF 1 선택 (검색 가능)", className="small fw-semibold"),
+                                        dcc.Dropdown(id="compare-slot-0", options=[], value=None, clearable=False, className="text-dark small"),
+                                    ],
+                                    md=4,
+                                    className="mb-2",
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("ETF 2 선택 (검색 가능)", className="small fw-semibold"),
+                                        dcc.Dropdown(id="compare-slot-1", options=[], value=None, clearable=False, className="text-dark small"),
+                                    ],
+                                    md=4,
+                                    className="mb-2",
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("ETF 3 선택 (검색 가능)", className="small fw-semibold"),
+                                        dcc.Dropdown(id="compare-slot-2", options=[], value=None, clearable=False, className="text-dark small"),
+                                    ],
+                                    md=4,
+                                    className="mb-2",
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                className="mb-3 shadow-sm",
+            ),
+            dcc.Loading(dbc.Row(id="compare-cards-row"), type="dot"),
+        ],
+        className="pt-3",
+    )
+
+
 def build_layout(
     macro_data: dict[str, Any],
     data_source_label: str,
     etf_base_date: str,
     theme: str = "dark",
 ) -> dbc.Container:
-    """전체 4단계 Dash 레이아웃을 생성합니다."""
+    """전체 통합 6단계 Dash 레이아웃을 생성합니다."""
     return dbc.Container(
         [
             dcc.Store(id="store-macro-default", data=macro_data),
             dcc.Store(id="store-ap-records", data=[]),
+            dcc.Store(id="store-ranking-records", data=[]),
             _build_header(macro_data, data_source_label, etf_base_date),
             dbc.Tabs(
                 [
@@ -785,6 +1054,8 @@ def build_layout(
                     dbc.Tab(_build_macro_tab(macro_data, theme=theme), label="2. MACRO (거시국면·What-If)", tab_id="tab-macro"),
                     dbc.Tab(_build_mp_tab(), label="3. MP (SAA+TAA 자산배분)", tab_id="tab-mp"),
                     dbc.Tab(_build_ap_tab(), label="4. AP (실제 ETF 매칭)", tab_id="tab-ap"),
+                    dbc.Tab(_build_ranking_tab(), label="5. ETF 랭킹 순위표", tab_id="tab-ranking"),
+                    dbc.Tab(_build_compare_tab(), label="6. ETF 비교 분석 (1×3)", tab_id="tab-compare"),
                 ],
                 id="main-tabs",
                 active_tab="tab-gbi",

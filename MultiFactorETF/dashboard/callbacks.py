@@ -78,6 +78,8 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         Input("btn-goto-macro", "n_clicks"),
         Input("btn-goto-mp", "n_clicks"),
         Input("btn-goto-ap", "n_clicks"),
+        Input("btn-goto-ranking", "n_clicks"),
+        Input("btn-goto-compare", "n_clicks"),
         Input("btn-goto-gbi", "n_clicks"),
         prevent_initial_call=True,
     )
@@ -86,6 +88,8 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         _n2: int | None,
         _n3: int | None,
         _n4: int | None,
+        _n5: int | None,
+        _n6: int | None,
     ) -> str:
         triggered = ctx.triggered_id
         if triggered == "btn-goto-macro":
@@ -94,6 +98,10 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             return "tab-mp"
         if triggered == "btn-goto-ap":
             return "tab-ap"
+        if triggered == "btn-goto-ranking":
+            return "tab-ranking"
+        if triggered == "btn-goto-compare":
+            return "tab-compare"
         if triggered == "btn-goto-gbi":
             return "tab-gbi"
         return no_update

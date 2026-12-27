@@ -1,19 +1,18 @@
-# MultiFactorETF 도서 독자용 자산배분 시뮬레이션 대시보드 구현 명세서 (`DASHBOARD_SPEC.md`)
+# MultiFactorETF 통합 대시보드 구현 명세서 (`DASHBOARD_SPEC.md`)
 
-> **문서 목적**: `MultiFactorETF` 저장소의 확정된 멀티팩터 스코어링 출력물(`output/latest/`)과 거시경제 스냅샷(`macro_latest.json`)을 기반으로, 도서 독자용 **GBI → MACRO → MP → AP** 4단계 자산배분 시뮬레이션 목업 대시보드를 구현하기 위한 아키텍처·데이터 스키마·도메인 로직 명세서입니다.
+> **문서 목적**: `MultiFactorETF` 저장소의 멀티팩터 스코어링 출력물(`output/latest/`)과 거시경제 스냅샷(`macro_latest.json`)을 기반으로, 기존 `<ETF Score 대시보드>`와 `<자산배분 시뮬레이터>`를 하나로 통합한 **6개 탭 Plotly Dash 통합 대시보드(GBI → MACRO → MP → AP · ETF 랭킹 순위표 · ETF 비교 분석)**의 아키텍처·데이터 스키마·도메인 로직 명세서입니다.
 
 ---
 
-## 1. 절대 제약 및 설계 원칙
+## 1. 핵심 설계 원칙
 
-1. **기존 코드 무수정 원칙**
-   - `run_batch.py`, `dashboard_app.py`, `etf_multifactor/` 내부의 모든 파일은 **수정하거나 삭제하지 않습니다.**
-   - 신규 대시보드는 별도 패키지 네임스페이스 `MultiFactorETF/` 하위에 독립적으로 구현합니다.
+1. **배치 코어 분리 유지**
+   - `run_batch.py`, `etf_multifactor/` 배치 수집·스코어링 파이프라인은 독립 유지하며, 기존 `dashboard_app.py`는 통합 Dash 대시보드(`MultiFactorETF.get_dashboard().run()`) 실행 래퍼로 통합합니다.
 2. **외부 생성형 AI(LLM) API 호출 금지**
-   - 대시보드 런타임 내부에서 OpenAI, Gemini, Anthropic 등 외부 LLM API를 직접 호출하지 않습니다.
-   - 시황 해설 및 국면 진단은 사전 생성된 정적 파일(`output/latest/macro_latest.json`의 `regime_summary`)을 로드하여 표시하며, What-If 시뮬레이션은 순수 규칙 기반(Deterministic Rule Engine)으로 계산합니다.
-3. **정적 파일 기반 무상태(Stateless) 데이터 아키텍처**
-   - 모든 ETF 스코어 및 거시경제 데이터는 GitHub Raw URL(우선) 또는 로컬/패키지 내장 정적 파일에서 로드합니다.
+   - 대시보드 런타임 내부에서 외부 LLM API를 직접 호출하지 않습니다.
+   - 시황 해설은 `scripts/macro_generation_prompt.md`로 사전 생성된 `macro_latest.json`의 `regime_summary`를 로드하며, What-If 시뮬레이션은 규칙 기반으로 계산합니다.
+3. **Colab · Jupyter · 로컬 단일 3줄 실행**
+   - 모든 ETF 스코어 및 거시경제 데이터는 GitHub Raw URL(우선) → 로컬 → 패키지 내장 `fallback_data/` 순으로 자동 로드합니다.
 
 ---
 
@@ -229,7 +228,23 @@ Stage 3의 MP 5개 버킷 비중과 선택된 모델 스코어 CSV(`etf_score_{�
 - **포트폴리오 분석 차트**:
   - 버킷별/종목별 비중 트리맵(Treemap) 또는 선버스트(Sunburst)
   - 포트폴리오 가중평균 5개 평가영역(`점수_수익성`~`점수_분산도`) 레이더 차트
-- **내보내기**: 최종 AP 포트폴리오 CSV 다운로드 버튼 (`dcc.Download`)
+- **내보내기**: 최종 AP 포트폴리오 CSV 다운로드 버튼 (`dcc.Download`), `한글종목약명` 클릭 시 네이버증권 아웃링크(`https://stock.naver.com/domestic/stock/{단축코드}/price`)
+
+### Stage 5: ETF 랭킹 순위표 (기존 ETF Score 대시보드 통합)
+
+- **자산군별 1위 ETF 4열 카드**: 선택된 모델(`기본형`/`공격형`/`안정형`/`장기형`) 기준 `국내주식형`, `해외주식형`, `국내채권형`, `해외채권형` 1위 종목 카드(종합점수, 12M 수익률, 시가총액, 네이버증권 링크)
+- **필터·검색·정렬**: 자산군 그룹 라디오, 종목명/단축코드 검색, 26개 지정 컬럼 기준 정렬(오름/내림차순), 최소 종합점수 및 최대 총보수 필터
+- **26개 지정 컬럼 순위표 & CSV 다운로드**: `한글종목명` 네이버증권 아웃링크 제공 및 필터 결과 UTF-8-SIG CSV 다운로드
+
+### Stage 6: ETF 비교 분석 (1×3 병렬 비교)
+
+- **3종목 선택**: 모델·자산군별 검색 가능한 드롭다운 3개(기본값 해당 그룹 1·2·3위)
+- **1×3 비교 카드 구성**:
+  1. 종목 헤더(네이버증권 아웃링크) 및 3대 KPI(`종합순위`, `종합점수`, `순위퍼센트`)
+  2. 5개 평가영역 점수 레이다 차트
+  3. 최근 1년 주가 추이 차트 (`market_api.fetch_1y_price`, 네이버 차트 API + 1시간 인메모리 캐시)
+  4. 멀티팩터 기초 데이터 16개 지표 표
+  5. 보유종목 TOP 10 표 (`market_api.fetch_top10_holdings`, 네이버 증권 구성종목 API + 국내/해외 종목 아웃링크)
 
 ---
 
@@ -241,9 +256,11 @@ MultiFactorETF/                  # 신규 패키지 (3줄 API 엔트리포인트
 ├── data_loader.py               # GitHub Raw -> local output/latest -> fallback_data 로더
 ├── dashboard/
 │   ├── __init__.py
-│   ├── app.py                   # DashboardApp (Dash 앱 조립, Colab/로컬 자동 감지 run())
-│   ├── layout.py                # 4단계 탭 UI 및 What-If 프리셋 레이아웃
-│   └── callbacks.py             # 4단계 연동 콜백 (외부 LLM 호출 없음)
+│   ├── app.py                   # DashboardApp (통합 6탭 Dash 앱 조립, Colab/로컬 자동 감지 run())
+│   ├── layout.py                # 통합 6개 탭 UI 및 각 탭 우측 상단 공통 이동 바
+│   ├── callbacks.py             # Stage 1~4 (GBI · MACRO · MP · AP) 콜백
+│   ├── callbacks_score.py       # Stage 5~6 (ETF 랭킹 순위표 · 1×3 비교 분석) 콜백
+│   └── market_api.py            # 네이버 증권 1년 시세 · 보유종목 TOP 10 캐시 조회 모듈
 ├── engine/
 │   ├── __init__.py
 │   ├── gbi.py                   # Stage 1 GBI 입력 처리 · 4문항 서베이 · 모델 매핑
