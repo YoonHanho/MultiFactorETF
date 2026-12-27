@@ -39,11 +39,11 @@ dashboard.run()
     - `google.colab` 모듈 존재 또는 IPython `ZMQInteractiveShell`(Jupyter Notebook/Lab) 감지 시 → Dash `jupyter_mode="inline"`으로 셀 내부 렌더링
     - 일반 로컬 Python/터미널 환경 감지 시 → 서버 기동 후 `webbrowser.open(f"http://{host}:{port}")`로 로컬 브라우저 자동 오픈 (포트 충돌 시 가용 포트 자동 탐색)
 
-### 2.2 UI 프레임워크 및 의존성
+### 2.2 UI 프레임워크 및 경량화 의존성
 
-- **핵심 UI**: `dash>=2.17.0` (`Plotly Dash`), `dash-bootstrap-components>=1.6.0` (Bootstrap 테마 예: `dbc.themes.FLATLY` 또는 `LUX`), `plotly>=5.20.0`
-- **데이터 처리**: `pandas>=2.1.0`, `numpy>=1.26.0`, `requests>=2.31.0`
-- 기존 `pyproject.toml`의 `etf-multifactor-scoring` 의존성과 충돌 없이 공존하도록 구성합니다.
+- **기본 의존성 (`pyproject.toml` `dependencies` — 대시보드/Colab 최소 세트)**: `dash>=2.17.0` (`Plotly Dash`), `dash-bootstrap-components>=1.6.0` (`DARKLY` / `FLATLY`), `plotly>=5.20.0`, `pandas>=2.1.0`, `numpy>=1.26.0`, `requests>=2.31.0`
+- **배치 선택 의존성 (`pyproject.toml` `[project.optional-dependencies] batch`)**: `finance-datareader`, `beautifulsoup4`, `lxml`, `pyarrow`, `tqdm` (`pip install -e ".[batch]"`로 설치)
+- 상단 헤더 출처 배지는 `macro`와 `etf` 출처가 다를 경우 `Macro: Local · ETF: GitHub Live` 형태로 병기합니다.
 
 ---
 
@@ -162,8 +162,9 @@ dashboard.run()
   - 상단 국면 카드: `regime_label` 배지(`Late-Cycle Tightening (경기 후반부 긴축)`), 기준일(`as_of_date`), 사전 생성 3줄 시황 해설(`regime_summary`)
   - 4대 축 차트: `growth`(1.00), `liquidity`(-1.13), `credit`(0.38), `market_factor`(-0.38)의 점수(`-2.0 ~ +2.0` 스케일)를 수평 바 차트 또는 4축 레이더 차트로 표시
   - 16개 세부 지표 패널: 4대 축별 4개 세부 지표(지표명, 현재값, 해석/시그널)를 아코디언 또는 2×2 카드 그리드로 제공
-- **What-If 시뮬레이션 슬라이더**
-  - 4대 축 각각 `-2.00 ~ +2.00` (step `0.05`) 슬라이더 제공 + **"현재 시황(기본값)으로 복원"** 버튼
+- **What-If 시뮬레이션 슬라이더 및 원클릭 프리셋**
+  - 원클릭 프리셋 3종(`골디락스`, `스태그플레이션`, `경기 침체`) + **"현재 시황 복원"** 버튼 제공
+  - 4대 축 각각 `-2.00 ~ +2.00` (step `0.05`, `allow_direct_input=False`) 슬라이더에 투자자 친화적 양끝 라벨(`경기 침체(-2)` ↔ `경기 호황(+2)` 등), 한 줄 가이드, 실시간 한글 상태 배지(`호황·확장 +1.00`, `긴축 -1.13` 등)를 배치
   - 슬라이더 조작 시 규칙 기반으로 가상 국면 라벨 및 종합 Risk-On/Off 스코어를 즉시 재계산하고 Stage 3(MP)의 TAA 틸트에 실시간 반영합니다.
 
 ### Stage 3: MP (Model Portfolio — SAA + TAA 분해 결합)
@@ -228,23 +229,26 @@ Stage 3의 MP 5개 버킷 비중과 선택된 모델 스코어 CSV(`etf_score_{�
 - **포트폴리오 분석 차트**:
   - 버킷별/종목별 비중 트리맵(Treemap) 또는 선버스트(Sunburst)
   - 포트폴리오 가중평균 5개 평가영역(`점수_수익성`~`점수_분산도`) 레이더 차트
-- **내보내기**: 최종 AP 포트폴리오 CSV 다운로드 버튼 (`dcc.Download`), `한글종목약명` 클릭 시 네이버증권 아웃링크(`https://stock.naver.com/domestic/stock/{단축코드}/price`)
+- **내보내기 및 연동**:
+  - 최종 AP 포트폴리오 **Excel 호환 UTF-8 BOM(`\ufeff`) CSV 다운로드** (`dcc.send_string`), `한글종목약명` 클릭 시 네이버증권 아웃링크(`https://stock.naver.com/domestic/stock/{단축코드}/price`)
+  - **`[선택 버킷 Top 3 비교하기 →]`**: 선택 버킷(`현금성` → `국내채권` 자동 매핑 포함)의 상위 3개 후보를 `store-compare-request`에 기록하고 Tab 6(1×3 비교 분석)으로 원클릭 이동
+  - 반올림 잔차는 안전자산 슬롯(`현금성` → `국내채권` → `해외채권`)에 보정하여 IRP/DC 위험자산 `70.00%` 상한을 엄격 보장
 
 ### Stage 5: ETF 랭킹 순위표 (기존 ETF Score 대시보드 통합)
 
-- **자산군별 1위 ETF 4열 카드**: 선택된 모델(`기본형`/`공격형`/`안정형`/`장기형`) 기준 `국내주식형`, `해외주식형`, `국내채권형`, `해외채권형` 1위 종목 카드(종합점수, 12M 수익률, 시가총액, 네이버증권 링크)
-- **필터·검색·정렬**: 자산군 그룹 라디오, 종목명/단축코드 검색, 26개 지정 컬럼 기준 정렬(오름/내림차순), 최소 종합점수 및 최대 총보수 필터
-- **26개 지정 컬럼 순위표 & CSV 다운로드**: `한글종목명` 네이버증권 아웃링크 제공 및 필터 결과 UTF-8-SIG CSV 다운로드
+- **성능·일관성 가드**: 활성 탭(`tab-ranking`) 지연 로딩(`no_update`), `store-gbi-model` 기반 `"AUTO"` 모델 연동, `수집오류` 기본 제외(`수집오류 종목 포함` 토글 기본 OFF)
+- **자산군별 1위 ETF 4열 카드**: 선택된 모델 기준 `국내주식형`, `해외주식형`, `국내채권형`, `해외채권형` 1위 종목 카드(종합점수, 12M 수익률, 시가총액, 네이버증권 링크)
+- **26개 지정 컬럼 순위표 & CSV 다운로드**: 좌측 2열(`종합순위`, `한글종목명`) `position: sticky` 고정, `한글종목명` 네이버증권 아웃링크, 서버 측 필터 직접 적용 기반 **Excel 호환 UTF-8 BOM(`\ufeff`) CSV 다운로드**
 
 ### Stage 6: ETF 비교 분석 (1×3 병렬 비교)
 
-- **3종목 선택**: 모델·자산군별 검색 가능한 드롭다운 3개(기본값 해당 그룹 1·2·3위)
-- **1×3 비교 카드 구성**:
+- **성능·일관성 가드**: 활성 탭(`tab-compare`) 지연 로딩(`no_update`), `store-gbi-model` `"AUTO"` 연동 및 Tab 4 `store-compare-request` 원클릭 Top 3 수신, `수집오류` 제외
+- **핵심 6대 지표 요약 비교표**: 1×3 카드 상단에 `종합점수`, `종합순위`, `총보수(%)`, `수익률_12개월(%)`, `변동성(%)`, `샤프지수` 요약 비교표 배치 (Colab·모바일 가독성 최적화)
+- **1×3 비교 카드 & 병렬 실시간 조회**:
   1. 종목 헤더(네이버증권 아웃링크) 및 3대 KPI(`종합순위`, `종합점수`, `순위퍼센트`)
   2. 5개 평가영역 점수 레이다 차트
-  3. 최근 1년 주가 추이 차트 (`market_api.fetch_1y_price`, 네이버 차트 API + 1시간 인메모리 캐시)
+  3. 최근 1년 주가 추이 차트 + 보유종목 TOP 10 표 (`market_api.fetch_compare_market_data`: `ThreadPoolExecutor(max_workers=6)` 병렬 조회, `requests.Session` 재사용, 타임아웃 `3.5s`, `OrderedDict` 최대 256엔트리 스레드 안전 LRU 캐시 — 정상 응답만 3600초 캐싱, 빈/실패 응답 미캐싱)
   4. 멀티팩터 기초 데이터 16개 지표 표
-  5. 보유종목 TOP 10 표 (`market_api.fetch_top10_holdings`, 네이버 증권 구성종목 API + 국내/해외 종목 아웃링크)
 
 ---
 

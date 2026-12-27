@@ -101,6 +101,18 @@ class DashboardApp:
             suppress_callback_exceptions=True,
             title="MultiFactorETF 통합 대시보드",
         )
+        # Dash 4 dcc.Slider 입력 박스 사용 시 다크모드 가독성 보호 CSS
+        self.app.index_string = self.app.index_string.replace(
+            "</head>",
+            "<style>"
+            ".dash-slider-container input, .dash-slider-wrapper input {"
+            "  color: #111827 !important;"
+            "  background-color: #ffffff !important;"
+            "  font-weight: 600 !important;"
+            "  border: 1px solid #94a3b8 !important;"
+            "}"
+            "</style></head>",
+        )
         self.app.layout = build_layout(
             macro_data=self.macro_data,
             data_source_label=self.data_source_label,

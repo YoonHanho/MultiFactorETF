@@ -35,6 +35,29 @@ _AXIS_META: tuple[tuple[str, str], ...] = (
     ("market_factor", "시장·팩터 모멘텀 (Market & Factor)"),
 )
 
+_AXIS_UX_GUIDE: dict[str, dict[str, str]] = {
+    "growth": {
+        "left": "경기 침체(-2)",
+        "right": "경기 호황(+2)",
+        "hint": "기업 이익·고용이 좋아질 것 같으면 오른쪽(+), 경기 둔화가 우려되면 왼쪽(-)",
+    },
+    "liquidity": {
+        "left": "긴축·고금리(-2)",
+        "right": "금리인하·완화(+2)",
+        "hint": "금리 인하·유동성 공급이 기대되면 오른쪽(+), 고금리·긴축이 우려되면 왼쪽(-)",
+    },
+    "credit": {
+        "left": "신용위기·공포(-2)",
+        "right": "위험선호·안정(+2)",
+        "hint": "투자심리 안정·위험선호 시 오른쪽(+), 신용불안·변동성 급등 시 왼쪽(-)",
+    },
+    "market_factor": {
+        "left": "방어·하락장(-2)",
+        "right": "강세·추세상승(+2)",
+        "hint": "주식 상승 추세·모멘텀 강세 시 오른쪽(+), 방어·하락장 전환 시 왼쪽(-)",
+    },
+}
+
 
 def _build_header(
     macro_data: dict[str, Any],
@@ -376,43 +399,50 @@ def _build_macro_tab(macro_data: dict[str, Any], theme: str = "dark") -> html.Di
     mark_style = {
         "color": "#f8fafc" if theme == "dark" else "#1e293b",
         "fontWeight": "600",
-        "fontSize": "12px",
-    }
-    slider_marks = {
-        -2: {"label": "-2", "style": mark_style},
-        -1: {"label": "-1", "style": mark_style},
-        0: {"label": "0", "style": mark_style},
-        1: {"label": "+1", "style": mark_style},
-        2: {"label": "+2", "style": mark_style},
+        "fontSize": "11px",
+        "whiteSpace": "nowrap",
     }
 
     sliders = []
     for axis_key, axis_label in _AXIS_META:
         init_val = float(axes.get(axis_key, {}).get("score", 0.0))
+        guide = _AXIS_UX_GUIDE[axis_key]
+        axis_marks = {
+            -2: {"label": guide["left"], "style": mark_style},
+            0: {"label": "중립(0)", "style": mark_style},
+            2: {"label": guide["right"], "style": mark_style},
+        }
         sliders.append(
             html.Div(
                 [
                     dbc.Row(
                         [
-                            dbc.Col(html.Label(axis_label, className="small fw-semibold mb-1")),
+                            dbc.Col(html.Label(axis_label, className="small fw-semibold mb-0")),
                             dbc.Col(
-                                html.Span(
+                                dbc.Badge(
                                     f"{init_val:+.2f}",
                                     id=f"macro-val-{axis_key}",
-                                    className="small fw-bold text-info",
+                                    color="success" if init_val > 0 else ("danger" if init_val < 0 else "secondary"),
+                                    className="px-2 py-1",
                                 ),
                                 width="auto",
                             ),
-                        ]
+                        ],
+                        align="center",
                     ),
-                    dcc.Slider(
-                        id=f"macro-slider-{axis_key}",
-                        min=-2.0,
-                        max=2.0,
-                        step=0.05,
-                        value=init_val,
-                        marks=slider_marks,
-                        tooltip={"placement": "bottom", "always_visible": False},
+                    html.Div(guide["hint"], className="text-muted mb-1", style={"fontSize": "11px"}),
+                    html.Div(
+                        dcc.Slider(
+                            id=f"macro-slider-{axis_key}",
+                            min=-2.0,
+                            max=2.0,
+                            step=0.05,
+                            value=init_val,
+                            marks=axis_marks,
+                            allow_direct_input=False,
+                            tooltip={"placement": "bottom", "always_visible": False},
+                        ),
+                        className="px-2",
                     ),
                 ],
                 className="mb-3",
@@ -687,6 +717,36 @@ def _build_ap_tab() -> html.Div:
                                 ],
                                 align="center",
                             ),
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        html.Span("버킷 후보 1×3 상세 비교: ", className="small fw-semibold text-muted"),
+                                        width="auto",
+                                    ),
+                                    dbc.Col(
+                                        dcc.Dropdown(
+                                            id="ap-compare-bucket",
+                                            options=[{"label": b, "value": b} for b in ASSET_BUCKETS],
+                                            value="국내주식",
+                                            clearable=False,
+                                            className="text-dark small",
+                                        ),
+                                        xs=6,
+                                        md=3,
+                                    ),
+                                    dbc.Col(
+                                        dbc.Button(
+                                            "선택 버킷 Top 3 비교하기 →",
+                                            id="btn-ap-compare-top3",
+                                            color="info",
+                                            size="sm",
+                                        ),
+                                        width="auto",
+                                    ),
+                                ],
+                                align="center",
+                                className="g-2 mt-2 mb-2",
+                            ),
                             dbc.Accordion(
                                 [
                                     dbc.AccordionItem(
@@ -789,8 +849,9 @@ def _build_ranking_tab() -> html.Div:
                                             html.Label("스코어링 모델", className="small fw-semibold"),
                                             dcc.Dropdown(
                                                 id="ranking-model",
-                                                options=[{"label": m, "value": m} for m in SUPPORTED_MODELS],
-                                                value="기본형",
+                                                options=[{"label": "자동 추천 (GBI 연동)", "value": "AUTO"}]
+                                                + [{"label": m, "value": m} for m in SUPPORTED_MODELS],
+                                                value="AUTO",
                                                 clearable=False,
                                                 className="text-dark",
                                             ),
@@ -968,8 +1029,9 @@ def _build_compare_tab() -> html.Div:
                                         html.Label("스코어링 모델", className="small fw-semibold"),
                                         dcc.Dropdown(
                                             id="compare-model",
-                                            options=[{"label": m, "value": m} for m in SUPPORTED_MODELS],
-                                            value="기본형",
+                                            options=[{"label": "자동 추천 (GBI 연동)", "value": "AUTO"}]
+                                            + [{"label": m, "value": m} for m in SUPPORTED_MODELS],
+                                            value="AUTO",
                                             clearable=False,
                                             className="text-dark",
                                         ),
@@ -1043,7 +1105,15 @@ def _build_compare_tab() -> html.Div:
                 ),
                 className="mb-3 shadow-sm",
             ),
-            dcc.Loading(dbc.Row(id="compare-cards-row"), type="dot"),
+            dcc.Loading(
+                html.Div(
+                    [
+                        html.Div(id="compare-summary-table", className="mb-3"),
+                        dbc.Row(id="compare-cards-row"),
+                    ]
+                ),
+                type="dot",
+            ),
         ],
         className="pt-3",
     )
@@ -1059,7 +1129,10 @@ def build_layout(
     return dbc.Container(
         [
             dcc.Store(id="store-macro-default", data=macro_data),
+            dcc.Store(id="store-gbi-model", data="기본형"),
             dcc.Store(id="store-ap-records", data=[]),
+            dcc.Store(id="store-ap-top5", data={}),
+            dcc.Store(id="store-compare-request", data=None),
             _build_header(macro_data, data_source_label, etf_base_date),
             dbc.Tabs(
                 [

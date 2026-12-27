@@ -308,6 +308,82 @@ def _build_holdings_table(holdings_df: pd.DataFrame, bar_color: str, link_cls: s
     )
 
 
+def _resolve_model(selected: str | None, gbi_model: str | None) -> str:
+    """'AUTO' 선택 시 GBI 추천 모델을, 그 외에는 사용자 수동 선택 모델을 반환합니다."""
+    if not selected or selected == "AUTO":
+        return gbi_model or "기본형"
+    return selected
+
+
+def _build_compare_summary_table(
+    selected_rows: list[pd.Series | None],
+    link_cls: str,
+) -> Any:
+    """Q3: 좁은 화면(Colab 등)에서도 3개 ETF를 한눈에 비교할 수 있는 핵심 6대 지표 요약 비교표."""
+    if not any(r is not None for r in selected_rows):
+        return None
+
+    headers = [html.Th("핵심 지표", className="small text-nowrap")]
+    for idx, row in enumerate(selected_rows):
+        color = COMPARE_COLORS[idx][0]
+        if row is None:
+            headers.append(html.Th(f"ETF {idx + 1}", className="small text-end text-muted"))
+        else:
+            code_str = str(row["단축코드"]).strip()
+            name = str(row.get("한글종목약명") or row.get("한글종목명") or code_str)
+            headers.append(
+                html.Th(
+                    html.A(
+                        name,
+                        href=_naver_etf_url(code_str),
+                        target="_blank",
+                        rel="noopener noreferrer",
+                        className=link_cls,
+                    ),
+                    className="small text-end text-nowrap",
+                    style={"borderBottom": f"3px solid {color}"},
+                )
+            )
+
+    summary_specs = (
+        ("종합점수", "종합점수", "{:.2f}점"),
+        ("종합순위", "종합순위", "{:,.0f}위"),
+        ("총보수(%)", "총보수", "{:.3f}%"),
+        ("수익률_12개월(%)", "수익률_12개월", "{:+.2f}%"),
+        ("변동성(%)", "변동성", "{:.2f}%"),
+        ("샤프지수", "샤프지수", "{:.3f}"),
+    )
+
+    body_rows = []
+    for label, col, fmt in summary_specs:
+        cells = [html.Td(label, className="small fw-semibold text-muted text-nowrap")]
+        for row in selected_rows:
+            if row is None or pd.isna(row.get(col)):
+                txt = "-"
+            else:
+                txt = fmt.format(float(row[col]))
+            cells.append(html.Td(txt, className="small fw-semibold text-end text-nowrap"))
+        body_rows.append(html.Tr(cells))
+
+    return dbc.Card(
+        [
+            dbc.CardHeader("핵심 6대 지표 요약 비교표 (Colab · 모바일 가독성 최적화)", className="small fw-semibold py-2"),
+            dbc.CardBody(
+                dbc.Table(
+                    [html.Thead(html.Tr(headers)), html.Tbody(body_rows)],
+                    bordered=True,
+                    hover=True,
+                    responsive=True,
+                    size="sm",
+                    className="mb-0",
+                ),
+                className="py-2",
+            ),
+        ],
+        className="shadow-sm",
+    )
+
+
 def _exclude_collection_errors(df: pd.DataFrame) -> pd.DataFrame:
     """수집오류(ETFBase HTTP 404 등) 비공란 행을 제외하여 Tab 4와 유니버스 일관성을 맞춥니다."""
     if "수집오류" not in df.columns:
@@ -360,14 +436,17 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         if theme == "dark"
         else "link-primary text-decoration-none fw-semibold"
     )
+    sticky_bg = "#222222" if theme == "dark" else "#ffffff"
+    sticky_header_bg = "#303030" if theme == "dark" else "#f8f9fa"
 
-    # 1. Tab 5: ETF 랭킹 순위표 (활성 탭 지연 로딩 + 수집오류 기본 제외 + store 직렬화 제거)
+    # 1. Tab 5: ETF 랭킹 순위표 (활성 탭 지연 로딩 + AUTO 모델 연동 + 좌측 2열 sticky + 수집오류 기본 제외)
     @app.callback(
         Output("ranking-top1-row", "children"),
         Output("ranking-summary-caption", "children"),
         Output("ranking-table-container", "children"),
         Input("main-tabs", "active_tab"),
         Input("ranking-model", "value"),
+        Input("store-gbi-model", "data"),
         Input("ranking-group", "value"),
         Input("ranking-search", "value"),
         Input("ranking-sort-col", "value"),
@@ -379,6 +458,7 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
     def update_ranking_tab(
         active_tab: str,
         model_name: str,
+        gbi_model: str | None,
         selected_group: str,
         keyword: str | None,
         sort_col: str,
@@ -390,8 +470,9 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         if active_tab != "tab-ranking":
             return no_update, no_update, no_update
 
+        resolved_model = _resolve_model(model_name, gbi_model)
         include_errors = "include" in set(include_errors_opts or [])
-        df = loader.load_etf_scores(model_name or "기본형")
+        df = loader.load_etf_scores(resolved_model)
         base_df, grp_df, available_cols, view_df = _filter_ranking_dataframe(
             df=df,
             selected_group=selected_group,
@@ -404,9 +485,10 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         )
         top1_cards = _build_top1_cards(base_df, link_cls)
 
+        model_tag = f"{resolved_model}(GBI 연동)" if model_name == "AUTO" else resolved_model
         err_note = "수집오류 포함" if include_errors else "수집오류 제외"
         caption = (
-            f"[{model_name} · {err_note}] {GROUP_LABELS.get(selected_group, selected_group)} "
+            f"[{model_tag} · {err_note}] {GROUP_LABELS.get(selected_group, selected_group)} "
             f"총 {len(grp_df)}종목 중 {len(view_df)}종목 표시 (상위 최대 150종목 렌더링 · CSV는 필터 전체 저장)"
         )
 
@@ -431,7 +513,21 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
                 else:
                     txt = str(val)
 
-                if col == "한글종목명":
+                if col == "종합순위":
+                    cells.append(
+                        html.Td(
+                            txt,
+                            className="text-end text-nowrap",
+                            style={
+                                "position": "sticky",
+                                "left": "0px",
+                                "minWidth": "64px",
+                                "backgroundColor": sticky_bg,
+                                "zIndex": 2,
+                            },
+                        )
+                    )
+                elif col == "한글종목명":
                     cell_node: Any = (
                         html.A(
                             txt,
@@ -444,16 +540,63 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
                         if code_str
                         else txt
                     )
-                    cells.append(html.Td(cell_node, className="text-nowrap"))
+                    cells.append(
+                        html.Td(
+                            cell_node,
+                            className="text-nowrap",
+                            style={
+                                "position": "sticky",
+                                "left": "64px",
+                                "minWidth": "200px",
+                                "backgroundColor": sticky_bg,
+                                "zIndex": 2,
+                                "boxShadow": "2px 0 4px rgba(0, 0, 0, 0.25)",
+                            },
+                        )
+                    )
                 elif col == "단축코드":
                     cells.append(html.Td(txt, className="text-nowrap"))
                 else:
                     cells.append(html.Td(txt, className="text-end text-nowrap"))
             table_rows.append(html.Tr(cells))
 
+        header_cells = []
+        for col in available_cols:
+            if col == "종합순위":
+                header_cells.append(
+                    html.Th(
+                        col,
+                        className="text-nowrap small",
+                        style={
+                            "position": "sticky",
+                            "left": "0px",
+                            "minWidth": "64px",
+                            "backgroundColor": sticky_header_bg,
+                            "zIndex": 3,
+                        },
+                    )
+                )
+            elif col == "한글종목명":
+                header_cells.append(
+                    html.Th(
+                        col,
+                        className="text-nowrap small",
+                        style={
+                            "position": "sticky",
+                            "left": "64px",
+                            "minWidth": "200px",
+                            "backgroundColor": sticky_header_bg,
+                            "zIndex": 3,
+                            "boxShadow": "2px 0 4px rgba(0, 0, 0, 0.25)",
+                        },
+                    )
+                )
+            else:
+                header_cells.append(html.Th(col, className="text-nowrap small"))
+
         table = dbc.Table(
             [
-                html.Thead(html.Tr([html.Th(c, className="text-nowrap small") for c in available_cols])),
+                html.Thead(html.Tr(header_cells)),
                 html.Tbody(table_rows),
             ],
             bordered=True,
@@ -468,6 +611,7 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         Output("download-ranking-csv", "data"),
         Input("btn-download-ranking", "n_clicks"),
         State("ranking-model", "value"),
+        State("store-gbi-model", "data"),
         State("ranking-group", "value"),
         State("ranking-search", "value"),
         State("ranking-sort-col", "value"),
@@ -480,6 +624,7 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
     def download_ranking_csv(
         _n: int | None,
         model_name: str,
+        gbi_model: str | None,
         group: str,
         keyword: str | None,
         sort_col: str,
@@ -488,8 +633,9 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         max_fee: float | None,
         include_errors_opts: list[str] | None,
     ) -> Any:
+        resolved_model = _resolve_model(model_name, gbi_model)
         include_errors = "include" in set(include_errors_opts or [])
-        df = loader.load_etf_scores(model_name or "기본형")
+        df = loader.load_etf_scores(resolved_model)
         _, _, _, view_df = _filter_ranking_dataframe(
             df=df,
             selected_group=group,
@@ -502,10 +648,27 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         )
         if view_df.empty:
             return no_update
-        filename = f"etf_ranking_{group}_{model_name}.csv"
-        return dcc.send_data_frame(view_df.to_csv, filename, index=False, encoding="utf-8-sig")
+        filename = f"etf_ranking_{group}_{resolved_model}.csv"
+        csv_text = "\ufeff" + view_df.to_csv(index=False)
+        return dcc.send_string(
+            csv_text,
+            filename=filename,
+            type="text/csv;charset=utf-8",
+        )
 
-    # 3. Tab 6: 비교 대상 ETF 3개 드롭다운 옵션 및 기본값(1~3위) 갱신 (수집오류 제외)
+    # 3-a. Q1: Tab 4(AP) -> Tab 6 비교 요청 수신 시 compare-model / compare-group 자동 동기화
+    @app.callback(
+        Output("compare-model", "value"),
+        Output("compare-group", "value"),
+        Input("store-compare-request", "data"),
+        prevent_initial_call=True,
+    )
+    def apply_compare_request_controls(req: dict[str, Any] | None) -> tuple[Any, Any]:
+        if not req:
+            return no_update, no_update
+        return req.get("model", "AUTO"), req.get("group", "국내주식")
+
+    # 3-b. Tab 6: 비교 대상 ETF 3개 드롭다운 옵션 및 기본값(1~3위 또는 AP 요청 3종목) 갱신
     @app.callback(
         Output("compare-slot-0", "options"),
         Output("compare-slot-1", "options"),
@@ -514,10 +677,18 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         Output("compare-slot-1", "value"),
         Output("compare-slot-2", "value"),
         Input("compare-model", "value"),
+        Input("store-gbi-model", "data"),
         Input("compare-group", "value"),
+        Input("store-compare-request", "data"),
     )
-    def update_compare_options(model_name: str, selected_group: str) -> tuple[Any, ...]:
-        df = _exclude_collection_errors(loader.load_etf_scores(model_name or "기본형"))
+    def update_compare_options(
+        model_name: str,
+        gbi_model: str | None,
+        selected_group: str,
+        compare_request: dict[str, Any] | None,
+    ) -> tuple[Any, ...]:
+        resolved_model = _resolve_model(model_name, gbi_model)
+        df = _exclude_collection_errors(loader.load_etf_scores(resolved_model))
         grp_df = (
             df[df["그룹"] == selected_group]
             .dropna(subset=["종합점수"])
@@ -525,20 +696,41 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
             .reset_index(drop=True)
         )
         opts = []
+        valid_codes: set[str] = set()
         for _, row in grp_df.iterrows():
             rank_str = f"{int(row['종합순위'])}위" if pd.notna(row.get("종합순위")) else "-"
             name = str(row.get("한글종목약명") or row.get("한글종목명") or "")
             code = str(row["단축코드"]).strip()
             opts.append({"label": f"{rank_str} | [{code}] {name}", "value": code})
+            valid_codes.add(code)
 
         defaults = [opts[min(i, len(opts) - 1)]["value"] if opts else None for i in range(3)]
+        if (
+            compare_request
+            and compare_request.get("group") == selected_group
+            and compare_request.get("codes")
+        ):
+            req_codes = [str(c).strip() for c in compare_request["codes"] if str(c).strip() in valid_codes]
+            if req_codes:
+                filled = list(req_codes[:3])
+                for cand in defaults:
+                    if len(filled) >= 3:
+                        break
+                    if cand and cand not in filled:
+                        filled.append(cand)
+                while len(filled) < 3:
+                    filled.append(defaults[len(filled)])
+                defaults = filled[:3]
+
         return opts, opts, opts, defaults[0], defaults[1], defaults[2]
 
-    # 4. Tab 6: 1×3 ETF 비교 분석 카드 렌더링 (활성 탭 지연 로딩 + 6건 병렬 조회)
+    # 4. Tab 6: 핵심 6대 지표 요약 비교표 + 1×3 ETF 비교 분석 카드 렌더링
     @app.callback(
+        Output("compare-summary-table", "children"),
         Output("compare-cards-row", "children"),
         Input("main-tabs", "active_tab"),
         Input("compare-model", "value"),
+        Input("store-gbi-model", "data"),
         Input("compare-group", "value"),
         Input("compare-slot-0", "value"),
         Input("compare-slot-1", "value"),
@@ -548,26 +740,30 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
     def update_compare_cards(
         active_tab: str,
         model_name: str,
+        gbi_model: str | None,
         selected_group: str,
         code0: str | None,
         code1: str | None,
         code2: str | None,
         live_opts: list[str] | None,
-    ) -> Any:
+    ) -> tuple[Any, Any]:
         if active_tab != "tab-compare":
-            return no_update
+            return no_update, no_update
 
-        df = _exclude_collection_errors(loader.load_etf_scores(model_name or "기본형"))
+        resolved_model = _resolve_model(model_name, gbi_model)
+        df = _exclude_collection_errors(loader.load_etf_scores(resolved_model))
         grp_df = df[df["그룹"] == selected_group].copy()
         fetch_live = "live" in set(live_opts or [])
 
         market_data_map = fetch_compare_market_data((code0, code1, code2)) if fetch_live else {}
 
+        selected_rows: list[pd.Series | None] = []
         cols = []
         for i, code in enumerate((code0, code1, code2)):
             line_color, fill_color = COMPARE_COLORS[i]
             hit = grp_df[grp_df["단축코드"] == str(code)] if code else pd.DataFrame()
             if hit.empty:
+                selected_rows.append(None)
                 cols.append(
                     dbc.Col(
                         dbc.Alert(f"ETF {i + 1}을 선택해 주세요.", color="secondary", className="small"),
@@ -578,6 +774,7 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
                 continue
 
             row = hit.iloc[0]
+            selected_rows.append(row)
             code_str = str(row["단축코드"]).strip()
             short_name = str(row.get("한글종목약명") or row.get("한글종목명") or code_str)
             issuer = str(row.get("운용사") or "")
@@ -644,4 +841,6 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
                 className="h-100 shadow-sm",
             )
             cols.append(dbc.Col(card, lg=4, className="mb-3"))
-        return cols
+
+        summary_table = _build_compare_summary_table(selected_rows, link_cls)
+        return summary_table, cols

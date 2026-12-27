@@ -72,7 +72,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
     plotly_template = "plotly_dark" if theme == "dark" else "plotly_white"
     font_color = "#f8fafc" if theme == "dark" else "#1e293b"
 
-    # 1. 탭 이동 버튼 (각 탭 우측 상단 통일 배치)
+    # 1. 탭 이동 버튼 (각 탭 우측 상단 통일 배치 + AP Top 3 비교 이동)
     @app.callback(
         Output("main-tabs", "active_tab"),
         Input("btn-goto-macro", "n_clicks"),
@@ -81,6 +81,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         Input("btn-goto-ranking", "n_clicks"),
         Input("btn-goto-compare", "n_clicks"),
         Input("btn-goto-gbi", "n_clicks"),
+        Input("btn-ap-compare-top3", "n_clicks"),
         prevent_initial_call=True,
     )
     def navigate_tabs(
@@ -90,6 +91,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         _n4: int | None,
         _n5: int | None,
         _n6: int | None,
+        _n7: int | None,
     ) -> str:
         triggered = ctx.triggered_id
         if triggered == "btn-goto-macro":
@@ -100,7 +102,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             return "tab-ap"
         if triggered == "btn-goto-ranking":
             return "tab-ranking"
-        if triggered == "btn-goto-compare":
+        if triggered in ("btn-goto-compare", "btn-ap-compare-top3"):
             return "tab-compare"
         if triggered == "btn-goto-gbi":
             return "tab-gbi"
@@ -132,11 +134,12 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         res = score_survey([q1 or 2, q2 or 2, q3 or 2, q4 or 2])
         return {"display": "block"}, res["rationale"], res["risk_profile"]
 
-    # 3. GBI 요약 카드 & 헤더 모델 배지 + 현금흐름/은퇴 시 인컴 가점 자동 토글
+    # 3. GBI 요약 카드 & 헤더 모델 배지 + 추천 모델 store 동기화 + 인컴 가점 자동 토글
     @app.callback(
         Output("gbi-summary-panel", "children"),
         Output("header-model-badge", "children"),
         Output("ap-options", "value"),
+        Output("store-gbi-model", "data"),
         Input("gbi-goal", "value"),
         Input("gbi-risk", "value"),
         Input("gbi-horizon", "value"),
@@ -151,7 +154,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         account: str,
         amount: float | int | None,
         current_ap_opts: list[str] | None,
-    ) -> tuple[Any, str, list[str]]:
+    ) -> tuple[Any, str, list[str], str]:
         safe_amount = max(1_000_000, int(amount or 50_000_000))
         profile = build_gbi_profile(
             goal=goal,
@@ -217,7 +220,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
                 )
             )
 
-        return items, f"추천 모델: {profile.recommended_model}", opts
+        return items, f"추천 모델: {profile.recommended_model}", opts, profile.recommended_model
 
     # 4. MACRO What-If 시나리오 프리셋 3종 및 현재 시황 복원 버튼
     @app.callback(
@@ -255,14 +258,18 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             float(axes.get("market_factor", {}).get("score", -0.38)),
         )
 
-    # 5. MACRO 4축 차트 및 What-If 라벨 업데이트
+    # 5. MACRO 4축 차트 및 What-If 라벨·상태 배지 업데이트
     @app.callback(
         Output("macro-axis-chart", "figure"),
         Output("macro-regime-badge", "children"),
         Output("macro-val-growth", "children"),
+        Output("macro-val-growth", "color"),
         Output("macro-val-liquidity", "children"),
+        Output("macro-val-liquidity", "color"),
         Output("macro-val-credit", "children"),
+        Output("macro-val-credit", "color"),
         Output("macro-val-market_factor", "children"),
+        Output("macro-val-market_factor", "color"),
         Input("macro-slider-growth", "value"),
         Input("macro-slider-liquidity", "value"),
         Input("macro-slider-credit", "value"),
@@ -275,7 +282,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         credit: float,
         market_factor: float,
         default_macro: dict[str, Any],
-    ) -> tuple[go.Figure, str, str, str, str, str]:
+    ) -> tuple[go.Figure, str, str, str, str, str, str, str, str, str]:
         g, liq, cr, mf = float(growth), float(liquidity), float(credit), float(market_factor)
         axes_default = (default_macro or {}).get("axes", {})
         is_default = (
@@ -289,6 +296,18 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             if is_default
             else f"[What-If] {_classify_whatif_regime(g, liq, cr, mf)}"
         )
+
+        def _axis_badge(val: float, pos_word: str, neg_word: str) -> tuple[str, str]:
+            if val >= 0.25:
+                return f"{pos_word} {val:+.2f}", "success"
+            if val <= -0.25:
+                return f"{neg_word} {val:+.2f}", "danger"
+            return f"중립 {val:+.2f}", "secondary"
+
+        g_txt, g_col = _axis_badge(g, "호황·확장", "침체·둔화")
+        liq_txt, liq_col = _axis_badge(liq, "완화", "긴축")
+        cr_txt, cr_col = _axis_badge(cr, "안정·선호", "불안·위기")
+        mf_txt, mf_col = _axis_badge(mf, "강세", "방어·약세")
 
         labels = ["시장·팩터", "신용", "유동성", "성장"]
         values = [mf, cr, liq, g]
@@ -313,7 +332,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             xaxis={"range": [-2.3, 2.3], "title": "거시 축 점수 (-2.0 ~ +2.0)"},
             margin={"l": 20, "r": 30, "t": 15, "b": 40},
         )
-        return fig, regime, f"{g:+.2f}", f"{liq:+.2f}", f"{cr:+.2f}", f"{mf:+.2f}"
+        return fig, regime, g_txt, g_col, liq_txt, liq_col, cr_txt, cr_col, mf_txt, mf_col
 
     # 6. MP (SAA + TAA) 계산 및 시각화 + AP 전체 계산 통합 파이프라인
     @app.callback(
@@ -328,6 +347,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         Output("ap-table-container", "children"),
         Output("ap-guardrail-footer", "children"),
         Output("store-ap-records", "data"),
+        Output("store-ap-top5", "data"),
         *[Output(f"ap-override-{b}", "options") for b in ASSET_BUCKETS],
         Input("gbi-goal", "value"),
         Input("gbi-risk", "value"),
@@ -655,6 +675,14 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             f"합성ETF 제외: {ex.get('합성ETF_제외', 0)}건"
         )
 
+        top5_store_payload = {
+            "model": active_model,
+            "buckets": {
+                bucket: [str(c) for c in ap_res.top5_candidates.get(bucket, pd.DataFrame()).get("단축코드", pd.Series(dtype=str)).tolist()]
+                for bucket in ASSET_BUCKETS
+            },
+        }
+
         return (
             irp_alert,
             mp_kpis,
@@ -667,8 +695,42 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             ap_table,
             guardrail_text,
             ap_df.to_dict("records"),
+            top5_store_payload,
             *override_options_list,
         )
+
+    # 6-b. Q1: Tab 4(AP) 선택 버킷 Top 3 -> Tab 6(1×3 비교) 원클릭 전달
+    @app.callback(
+        Output("store-compare-request", "data"),
+        Input("btn-ap-compare-top3", "n_clicks"),
+        State("ap-compare-bucket", "value"),
+        State("store-ap-top5", "data"),
+        prevent_initial_call=True,
+    )
+    def send_ap_top3_to_compare(
+        n_clicks: int | None,
+        bucket: str | None,
+        top5_store: dict[str, Any] | None,
+    ) -> Any:
+        if not n_clicks or not top5_store:
+            return no_update
+        selected_bucket = bucket or "국내주식"
+        bucket_to_group = {
+            "해외주식": "해외주식",
+            "국내주식": "국내주식",
+            "국내채권": "국내채권",
+            "해외채권": "해외채권",
+            "현금성": "국내채권",
+        }
+        codes = (top5_store.get("buckets") or {}).get(selected_bucket, [])[:3]
+        if not codes:
+            return no_update
+        return {
+            "model": top5_store.get("model", "기본형"),
+            "group": bucket_to_group.get(selected_bucket, "국내주식"),
+            "codes": codes,
+            "click": int(n_clicks),
+        }
 
     # 7. 수동 교체 초기화 버튼
     @app.callback(
@@ -690,4 +752,9 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
         if not records:
             return no_update
         df = pd.DataFrame(records)
-        return dcc.send_data_frame(df.to_csv, "multifactor_etf_ap_portfolio.csv", index=False, encoding="utf-8-sig")
+        csv_text = "\ufeff" + df.to_csv(index=False)
+        return dcc.send_string(
+            csv_text,
+            filename="multifactor_etf_ap_portfolio.csv",
+            type="text/csv;charset=utf-8",
+        )

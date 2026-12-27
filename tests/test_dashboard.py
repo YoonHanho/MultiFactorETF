@@ -82,10 +82,12 @@ def test_dash_mp_ap_callback_execution() -> None:
     irp_alert = outputs[0]
     ap_table = outputs[8]
     ap_records = outputs[10]
-    override_opts_5 = outputs[11:16]
+    ap_top5_store = outputs[11]
+    override_opts_5 = outputs[12:17]
 
     assert irp_alert is not None
     assert isinstance(ap_records, list) and len(ap_records) > 0
+    assert isinstance(ap_top5_store, dict) and "buckets" in ap_top5_store
     # AP 테이블에 네이버증권 종목 아웃링크(https://stock.naver.com/domestic/stock/{단축코드}/price)가 포함되어야 함
     first_code = ap_records[0]["단축코드"]
     assert f"https://stock.naver.com/domestic/stock/{first_code}/price" in str(ap_table)
@@ -152,6 +154,7 @@ def test_dash_e2e_presets_nan_formatting_and_csv_download() -> None:
     assert dl_resp.status_code == 200
     dl_data = dl_resp.get_json()["response"]["download-ap-csv"]["data"]
     assert dl_data["filename"] == "multifactor_etf_ap_portfolio.csv"
+    assert dl_data["content"].startswith("\ufeff")
     assert "0043B0" in dl_data["content"] and "TIGER 머니마켓액티브" in dl_data["content"]
 
 
@@ -174,47 +177,97 @@ def test_unified_score_tabs_ranking_and_compare() -> None:
 
     # (1) Tab 1 초기 상태 시 Tab 5 · Tab 6 지연 로딩(no_update) 검증
     lazy_rank = cb_by_name["update_ranking_tab"](
-        "tab-gbi", "기본형", "국내주식", "", "종합순위", "asc", None, None, []
+        "tab-gbi", "AUTO", "기본형", "국내주식", "", "종합순위", "asc", None, None, []
     )
     assert lazy_rank == (no_update, no_update, no_update)
 
     lazy_cmp = cb_by_name["update_compare_cards"](
-        "tab-gbi", "기본형", "국내주식", "496080", "445910", "211900", ["live"]
+        "tab-gbi", "AUTO", "기본형", "국내주식", "496080", "445910", "211900", ["live"]
     )
-    assert lazy_cmp is no_update
+    assert lazy_cmp == (no_update, no_update)
 
-    # (2) Tab 5 활성화 시 자산군별 1위 카드 + 26컬럼 순위표 + 네이버증권 아웃링크 + 수집오류 제외 검증
+    # (2) Tab 5 활성화 시 자산군별 1위 카드 + 26컬럼 순위표 + sticky 좌측 2열 + 수집오류 제외 검증
     top1_cards, caption, table = cb_by_name["update_ranking_tab"](
-        "tab-ranking", "기본형", "국내채권", "", "종합순위", "asc", None, None, []
+        "tab-ranking", "AUTO", "기본형", "국내채권", "", "종합순위", "asc", None, None, []
     )
     assert len(top1_cards) == 4
     assert "국내채권형" in caption
+    assert "기본형(GBI 연동)" in caption
     assert "수집오류 제외" in caption
 
     raw_df = dashboard.loader.load_etf_scores("기본형")
     error_codes = set(raw_df.loc[raw_df["수집오류"].fillna("").str.strip() != "", "단축코드"])
     assert len(error_codes) == 6
     table_str = str(table)
+    assert "'position': 'sticky'" in table_str
     for err_code in error_codes:
         assert err_code not in table_str
 
     # 서버 측 필터 기반 랭킹 CSV 다운로드 검증 (store-ranking-records 없이 동작)
     dl_obj = cb_by_name["download_ranking_csv"](
-        1, "기본형", "국내채권", "", "종합순위", "asc", None, None, []
+        1, "AUTO", "기본형", "국내채권", "", "종합순위", "asc", None, None, []
     )
     assert dl_obj["filename"] == "etf_ranking_국내채권_기본형.csv"
+    assert dl_obj["content"].startswith("\ufeff")
     for err_code in error_codes:
         assert err_code not in dl_obj["content"]
 
-    # (3) Tab 6: 수집오류 제외 옵션 생성 및 1×3 카드 렌더링 (오프라인 안전 모드 live=[])
-    opts0, opts1, opts2, v0, v1, v2 = cb_by_name["update_compare_options"]("기본형", "국내채권")
+    # (3) Tab 6: 수집오류 제외 옵션 생성 및 핵심 6대 지표 요약 비교표 + 1×3 카드 렌더링
+    opts0, opts1, opts2, v0, v1, v2 = cb_by_name["update_compare_options"]("AUTO", "기본형", "국내채권", None)
     opt_codes = {o["value"] for o in opts0}
     assert error_codes.isdisjoint(opt_codes)
     assert len(opts0) >= 3 and v0 and v1 and v2
 
-    cards = cb_by_name["update_compare_cards"]("tab-compare", "기본형", "국내채권", v0, v1, v2, [])
+    summary_table, cards = cb_by_name["update_compare_cards"](
+        "tab-compare", "AUTO", "기본형", "국내채권", v0, v1, v2, []
+    )
+    assert summary_table is not None
+    summary_str = str(summary_table)
+    for metric_lbl in ("종합점수", "종합순위", "총보수(%)", "수익률_12개월(%)", "변동성(%)", "샤프지수"):
+        assert metric_lbl in summary_str
     assert len(cards) == 3
     assert f"https://stock.naver.com/domestic/stock/{v0}/price" in str(cards[0])
+
+
+def test_q1_ap_to_compare_transfer_and_q2_auto_model_sync() -> None:
+    """Q1(Tab 4 -> Tab 6 원클릭 비교 전달) 및 Q2(Tab 5~6 AUTO 모델 연동)를 검증합니다."""
+    dashboard = MultiFactorETF.get_dashboard(data_source="local", theme="dark")
+
+    cb_by_name = {}
+    for cb_info in dashboard.app.callback_map.values():
+        fn = cb_info.get("callback")
+        if fn is not None:
+            cb_by_name[getattr(fn, "__name__", "")] = getattr(fn, "__wrapped__", fn)
+
+    # Q2: AUTO 선택 시 GBI 추천 모델('공격형') 자동 반영, 수동('안정형') 선택 시 수동 우선
+    _, cap_auto, _ = cb_by_name["update_ranking_tab"](
+        "tab-ranking", "AUTO", "공격형", "국내주식", "", "종합순위", "asc", None, None, []
+    )
+    assert "공격형(GBI 연동)" in cap_auto
+
+    _, cap_manual, _ = cb_by_name["update_ranking_tab"](
+        "tab-ranking", "안정형", "공격형", "국내주식", "", "종합순위", "asc", None, None, []
+    )
+    assert "[안정형 ·" in cap_manual
+
+    # Q1: AP Top 5 저장소에서 '현금성' 버킷 Top 3를 Tab 6('국내채권' 그룹)으로 원클릭 전달
+    mp_ap_out = cb_by_name["update_mp_and_ap"](
+        "자산증식", "공격형", "7년 이상", "일반계좌", 50_000_000,
+        1.0, -1.13, 0.38, -0.38, "AUTO", 2, ["dedup"],
+        None, None, None, None, None,
+    )
+    top5_store = mp_ap_out[11]
+    req = cb_by_name["send_ap_top3_to_compare"](1, "현금성", top5_store)
+    assert req["group"] == "국내채권"
+    assert req["model"] == "공격형"
+    assert len(req["codes"]) == 3
+
+    applied_model, applied_group = cb_by_name["apply_compare_request_controls"](req)
+    assert applied_model == "공격형"
+    assert applied_group == "국내채권"
+
+    _, _, _, s0, s1, s2 = cb_by_name["update_compare_options"](applied_model, "공격형", applied_group, req)
+    assert [s0, s1, s2] == req["codes"]
 
 
 def test_market_api_empty_response_not_cached(monkeypatch) -> None:
