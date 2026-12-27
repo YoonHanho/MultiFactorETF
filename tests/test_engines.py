@@ -303,3 +303,24 @@ def test_custom_overrides_and_five_category_weighted_scores(
     # 동일 기초지수명 중복 제거 검증 (국내주식 버킷)
     kr_indices = base_ap.ap_df.loc[base_ap.ap_df["자산군"] == "국내주식", "기초지수명"].dropna()
     assert len(kr_indices) == kr_indices.nunique()
+
+
+# ---------------------------------------------------------------------------
+# 6. macro_latest.json 스키마 자동 검증 (output/latest & fallback_data 동기화)
+# ---------------------------------------------------------------------------
+def test_macro_json_schema_validation_for_latest_and_fallback() -> None:
+    """scripts/validate_macro.py로 output/latest 및 fallback_data의 macro_latest.json 스키마를 검증합니다."""
+    import importlib.util
+
+    root = Path(__file__).resolve().parent.parent
+    script_path = root / "scripts" / "validate_macro.py"
+    spec = importlib.util.spec_from_file_location("validate_macro", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    latest_path = root / "output" / "latest" / "macro_latest.json"
+    fallback_path = root / "MultiFactorETF" / "fallback_data" / "macro_latest.json"
+
+    mod.validate_macro(str(latest_path))
+    mod.validate_macro(str(fallback_path))

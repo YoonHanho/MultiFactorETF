@@ -110,7 +110,7 @@ dashboard.run()
 
 > **현행 스코어 CSV 유니버스 규모 (`etf_score_기본형_latest.csv`, 기준일 `20261225`)**: 총 822종목 — `국내주식` 374, `해외주식` 310, `국내채권` 103, `해외채권` 35 (이 중 `수집오류` 6종목은 AP 단계에서 제외).
 
-### 4.4 거시경제 스냅샷 스키마 (`macro_latest.json`)
+### 4.4 거시경제 스냅샷 스키마 (`macro_latest.json`) 및 자동 검증
 
 ```json
 {
@@ -126,6 +126,12 @@ dashboard.run()
   }
 }
 ```
+
+- **정적 생성 프롬프트 (`scripts/macro_generation_prompt.md`)**:
+  - 대시보드 런타임에서 외부 LLM API를 호출하지 않는 대신, 관리자가 Gemini 웹 검색으로 최신 글로벌·국내 16개 지표를 수집해 `macro_latest.json`을 원샷 생성할 수 있는 표준 프롬프트를 제공합니다.
+- **스키마 자동 검증 (`scripts/validate_macro.py`)**:
+  - `schema_version == "1.0"`, `as_of_date`(10자리), `regime_label`, `regime_summary`(3줄), 4대 축 점수 범위(`-2.0 ~ +2.0`), 16개 세부 지표 ID·수치·표시값·시그널(`positive` / `neutral` / `negative` / `defensive`)을 자동 검증합니다.
+  - `tests/test_engines.py`의 `test_macro_json_schema_validation_for_latest_and_fallback`에서 `output/latest/macro_latest.json`과 `MultiFactorETF/fallback_data/macro_latest.json` 두 파일을 모두 자동 검증합니다.
 
 ---
 
@@ -232,21 +238,32 @@ Stage 3의 MP 5개 버킷 비중과 선택된 모델 스코어 CSV(`etf_score_{�
 ```text
 MultiFactorETF/                  # 신규 패키지 (3줄 API 엔트리포인트)
 ├── __init__.py                  # get_dashboard() 노출
-├── dashboard.py                 # DashboardApp (Dash 앱 조립, Colab/로컬 자동 감지 run())
 ├── data_loader.py               # GitHub Raw -> local output/latest -> fallback_data 로더
-├── engine.py                    # GBI 점수화, MACRO What-If, MP(SAA+TAA+IRP70%), AP 매칭 엔진
-├── components/
+├── dashboard/
 │   ├── __init__.py
-│   ├── stage_gbi.py             # Stage 1 GBI 레이아웃 및 콜백
-│   ├── stage_macro.py           # Stage 2 MACRO 레이아웃 및 콜백
-│   ├── stage_mp.py              # Stage 3 MP 레이아웃 및 콜백
-│   └── stage_ap.py              # Stage 4 AP 레이아웃 및 콜백
+│   ├── app.py                   # DashboardApp (Dash 앱 조립, Colab/로컬 자동 감지 run())
+│   ├── layout.py                # 4단계 탭 UI 및 What-If 프리셋 레이아웃
+│   └── callbacks.py             # 4단계 연동 콜백 (외부 LLM 호출 없음)
+├── engine/
+│   ├── __init__.py
+│   ├── gbi.py                   # Stage 1 GBI 입력 처리 · 4문항 서베이 · 모델 매핑
+│   ├── mp_engine.py             # Stage 3 MP(SAA + TAA + IRP/DC 70% 상한) 엔진
+│   └── ap_engine.py             # Stage 4 AP 실제 ETF 매칭 · 매수주수 · KPI 엔진
 └── fallback_data/               # 오프라인/단독 실행용 내장 스냅샷
     ├── macro_latest.json
     ├── etf_score_기본형_latest.csv
     ├── etf_score_공격형_latest.csv
     ├── etf_score_안정형_latest.csv
     └── etf_score_장기형_latest.csv
+
+scripts/
+├── macro_generation_prompt.md   # Gemini 검색 기반 macro_latest.json 원샷 생성 프롬프트
+└── validate_macro.py            # macro_latest.json 스키마 자동 검증 CLI 스크립트
+examples/
+└── run_dashboard_demo.py        # 3줄 실행 데모 스크립트
+tests/
+├── test_engines.py              # 데이터 로더 · GBI/MP/AP 엔진 · macro 스키마 검증 테스트
+└── test_dashboard.py            # Dash UI · 프리셋 · CSV 다운로드 E2E 테스트
 ```
 
 > **주의**: 기존 `etf_multifactor/`, `run_batch.py`, `dashboard_app.py`는 일체 수정하지 않으며, `output/latest/`는 기존 배치 파이프라인 출력물과 `macro_latest.json`의 공유 정적 아티팩트 경로로만 참조합니다.

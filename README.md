@@ -243,3 +243,19 @@ dashboard.run()
 2. **2단계 MACRO (거시국면 & What-If 시뮬레이터)**: `macro_latest.json` 기반 4대 축(`growth`, `liquidity`, `credit`, `market_factor`) 시각화, 사전 생성 3줄 시황 해설, 16개 세부 지표 그리드, 원클릭 프리셋(`골디락스`·`스태그플레이션`·`경기 침체`) 및 What-If 슬라이더 제공
 3. **3단계 MP (SAA + TAA 분해 결합)**: 5개 자산군(`해외주식`, `국내주식`, `국내채권`, `해외채권`, `현금성`)에 대해 GBI SAA와 MACRO TAA(±15%p)를 결합하고, `IRP/DC` 선택 시 위험자산(`해외주식 + 국내주식`) 70% 상한 제약 및 합계 100.0% 자동 보장
 4. **4단계 AP (실제 ETF 매칭 & 매수주수 산출)**: `수집오류`·불량/지연 시세 사전 정제, `현금성`(머니마켓/초단기채)과 `국내채권` 중복 배제, 동일 `기초지수명` 중복 제거, 버킷별 Top 5 수동 교체(`custom_overrides`), 5대 평가영역 가중평균 레이더 차트 및 UTF-8-SIG CSV 다운로드 지원
+
+### 4. `macro_latest.json` 갱신 · 스키마 검증 및 테스트
+
+거시경제 스냅샷은 대시보드 런타임에서 LLM API를 호출하지 않고, 사전 생성 프롬프트로 갱신한 뒤 스키마 검증을 거쳐 정적 파일로 반영합니다.
+
+1. **원샷 생성**: `scripts/macro_generation_prompt.md`의 Gemini 검색 기반 프롬프트로 최신 `macro_latest.json` 생성 후 `output/latest/macro_latest.json` 및 `MultiFactorETF/fallback_data/macro_latest.json`에 저장
+2. **스키마 검증 및 전체 회귀 테스트**:
+
+```bash
+# macro_latest.json 스키마 단독 검증
+python scripts/validate_macro.py output/latest/macro_latest.json
+python scripts/validate_macro.py MultiFactorETF/fallback_data/macro_latest.json
+
+# 전체 엔진 · 대시보드 · 스키마 자동 테스트
+pytest tests -v
+```

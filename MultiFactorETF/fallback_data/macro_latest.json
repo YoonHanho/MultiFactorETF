@@ -1,11 +1,11 @@
 {
   "schema_version": "1.0",
-  "as_of_date": "2026-12-26",
+  "as_of_date": "2026-12-27",
   "regime_label": "Late-Cycle Tightening (경기 후반부 긴축)",
   "regime_summary": [
-    "실물·경기 축(+1.00)은 ISM 제조업 PMI(55.4) 확장과 견조한 고용(신규실업수당청구 18.1만 건), 구리 강세에 힘입어 양호한 성장 흐름을 유지하고 있습니다.",
+    "실물·경기 축(+1.00)은 ISM 제조업 PMI(55.4) 확장과 견조한 고용(신규실업수당청구 18.1만 건), 구리 강세($5.51/lb)에 힘입어 양호한 성장 흐름을 유지하고 있습니다.",
     "반면 유동성·금리 축(-1.13)은 높은 US 10Y TIPS 실질금리(2.86%)와 강달러(DXY 106.06), 긴축적 기준금리(4.00~4.25%)로 인해 자산 밸류에이션에 뚜렷한 하방 압력을 가하고 있습니다.",
-    "신용 스프레드(HY OAS 3.55%)는 안정적(+0.38)이나 모멘텀 약화(MTUM -12.76%)와 가치·저변동 강세(VLUE YTD +36.77%, USMV +5.49%)가 교차하고 있어, 방어적 퀄리티·가치 중심의 균형 자산배분이 유효한 국면입니다."
+    "신용 스프레드(HY OAS 3.55%)와 VIX 기간구조(0.79)는 안정적(+0.45)이나 모멘텀 약화(MTUM -15.00%)와 가치·저변동 강세(VLUE YTD +36.73%, USMV +5.07%)가 교차하고 있어, 방어적 퀄리티·가치 중심의 균형 자산배분이 유효한 국면입니다."
   ],
   "axes": {
     "growth": {
@@ -40,8 +40,8 @@
         {
           "id": "copper_gold_rs",
           "name": "구리/금 상대강도",
-          "value_display": "구리 $5.46/lb·금 $3,631/oz",
-          "value": 0.001504,
+          "value_display": "구리 $5.51/lb·금 $3,632/oz",
+          "value": 0.001518,
           "unit": "ratio",
           "signal": "neutral"
         }
@@ -79,8 +79,8 @@
         {
           "id": "fed_rate_net_liquidity",
           "name": "연준 기준금리/순유동성",
-          "value_display": "4.00~4.25% / $5.89T",
-          "value": 5.89,
+          "value_display": "4.00~4.25% / $5.88T",
+          "value": 5.88,
           "unit": "$T",
           "signal": "negative"
         }
@@ -88,7 +88,7 @@
     },
     "credit": {
       "label": "신용·리스크 선호 (Credit)",
-      "score": 0.38,
+      "score": 0.45,
       "signal": "Stable",
       "indicators": [
         {
@@ -102,8 +102,8 @@
         {
           "id": "vix_vix3m",
           "name": "VIX/VIX3M 기간구조",
-          "value_display": "0.82",
-          "value": 0.82,
+          "value_display": "0.79",
+          "value": 0.79,
           "unit": "ratio",
           "signal": "positive"
         },
@@ -118,8 +118,8 @@
         {
           "id": "tlt_vs_spy_3m",
           "name": "TLT vs SPY 3M 상대강도",
-          "value_display": "+5.16%p",
-          "value": 5.16,
+          "value_display": "+3.82%p",
+          "value": 3.82,
           "unit": "%p",
           "signal": "defensive"
         }
@@ -127,38 +127,38 @@
     },
     "market_factor": {
       "label": "시장·팩터 모멘텀 (Market & Factor)",
-      "score": -0.38,
+      "score": -0.45,
       "signal": "Defensive Rotation",
       "indicators": [
         {
           "id": "sp500_kospi_200ma_disparity",
           "name": "S&P500·KOSPI 200일선 이격도",
-          "value_display": "+0.57%/+2.45%",
-          "value": 0.57,
+          "value_display": "+0.56%/+2.45%",
+          "value": 0.56,
           "unit": "%",
           "signal": "neutral"
         },
         {
           "id": "mtum_iwm_3m",
           "name": "MTUM·IWM 3M",
-          "value_display": "-12.76%/-5.70%",
-          "value": -12.76,
+          "value_display": "-15.00%/-4.82%",
+          "value": -15.0,
           "unit": "%",
           "signal": "negative"
         },
         {
           "id": "usmv_qual_3m",
           "name": "USMV·QUAL 3M",
-          "value_display": "+5.49%/-1.61%",
-          "value": 5.49,
+          "value_display": "+5.07%/-1.92%",
+          "value": 5.07,
           "unit": "%",
           "signal": "defensive"
         },
         {
           "id": "vlue_ytd",
           "name": "VLUE YTD",
-          "value_display": "+36.77%",
-          "value": 36.77,
+          "value_display": "+36.73%",
+          "value": 36.73,
           "unit": "%",
           "signal": "positive"
         }
