@@ -82,7 +82,12 @@ class DashboardApp:
         base_etf_df = self.loader.load_etf_scores("기본형")
 
         macro_src = self.loader.last_sources.get("macro", data_source)
-        self.data_source_label = _SOURCE_LABELS.get(macro_src, macro_src)
+        etf_src = self.loader.last_sources.get("etf_기본형", data_source)
+        macro_label = _SOURCE_LABELS.get(macro_src, macro_src)
+        etf_label = _SOURCE_LABELS.get(etf_src, etf_src)
+        self.data_source_label = (
+            macro_label if macro_label == etf_label else f"Macro: {macro_label} · ETF: {etf_label}"
+        )
         self.etf_base_date = (
             str(base_etf_df["기준일자"].iloc[0])
             if "기준일자" in base_etf_df.columns and not base_etf_df.empty

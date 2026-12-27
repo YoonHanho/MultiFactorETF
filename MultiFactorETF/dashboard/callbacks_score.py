@@ -16,7 +16,7 @@ import plotly.graph_objects as go
 from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from ..data_loader import DataLoader
-from .market_api import fetch_1y_price, fetch_top10_holdings
+from .market_api import fetch_compare_market_data
 
 ASSET_GROUPS: tuple[str, ...] = ("국내주식", "해외주식", "국내채권", "해외채권")
 GROUP_LABELS: dict[str, str] = {
@@ -308,6 +308,49 @@ def _build_holdings_table(holdings_df: pd.DataFrame, bar_color: str, link_cls: s
     )
 
 
+def _exclude_collection_errors(df: pd.DataFrame) -> pd.DataFrame:
+    """수집오류(ETFBase HTTP 404 등) 비공란 행을 제외하여 Tab 4와 유니버스 일관성을 맞춥니다."""
+    if "수집오류" not in df.columns:
+        return df
+    err_mask = df["수집오류"].fillna("").astype(str).str.strip() != ""
+    return df.loc[~err_mask].copy()
+
+
+def _filter_ranking_dataframe(
+    df: pd.DataFrame,
+    selected_group: str,
+    keyword: str | None,
+    sort_col: str,
+    sort_order: str,
+    min_score: float | None,
+    max_fee: float | None,
+    include_errors: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Tab 5 테이블 렌더링 및 서버 측 CSV 다운로드가 공용으로 사용하는 필터·정렬 헬퍼."""
+    base_df = df if include_errors else _exclude_collection_errors(df)
+    grp_df = base_df[base_df["그룹"] == selected_group].copy()
+    available_cols = [c for c in RANKING_COLUMNS if c in grp_df.columns]
+    view_df = grp_df[available_cols].copy()
+
+    kw = (keyword or "").strip()
+    if kw:
+        mask = (
+            view_df["한글종목명"].astype(str).str.contains(kw, case=False, na=False)
+            | view_df["단축코드"].astype(str).str.contains(kw, case=False, na=False)
+        )
+        view_df = view_df[mask]
+
+    if min_score is not None and "종합점수" in view_df.columns:
+        view_df = view_df[pd.to_numeric(view_df["종합점수"], errors="coerce").fillna(-1) >= float(min_score)]
+    if max_fee is not None and "총보수" in view_df.columns:
+        view_df = view_df[pd.to_numeric(view_df["총보수"], errors="coerce").fillna(999) <= float(max_fee)]
+
+    valid_sort = sort_col if sort_col in view_df.columns else "종합순위"
+    ascending = sort_order == "asc"
+    view_df = view_df.sort_values(by=valid_sort, ascending=ascending, na_position="last").reset_index(drop=True)
+    return base_df, grp_df, available_cols, view_df
+
+
 def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> None:
     """Tab 5 (ETF 랭킹 순위표) 및 Tab 6 (ETF 비교 분석) 콜백을 등록합니다."""
     plotly_template = "plotly_dark" if theme == "dark" else "plotly_white"
@@ -318,12 +361,12 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         else "link-primary text-decoration-none fw-semibold"
     )
 
-    # 1. Tab 5: ETF 랭킹 순위표 (자산군별 1위 카드 + 필터/검색/정렬 + 26컬럼 테이블)
+    # 1. Tab 5: ETF 랭킹 순위표 (활성 탭 지연 로딩 + 수집오류 기본 제외 + store 직렬화 제거)
     @app.callback(
         Output("ranking-top1-row", "children"),
         Output("ranking-summary-caption", "children"),
         Output("ranking-table-container", "children"),
-        Output("store-ranking-records", "data"),
+        Input("main-tabs", "active_tab"),
         Input("ranking-model", "value"),
         Input("ranking-group", "value"),
         Input("ranking-search", "value"),
@@ -331,8 +374,10 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         Input("ranking-sort-order", "value"),
         Input("ranking-min-score", "value"),
         Input("ranking-max-fee", "value"),
+        Input("ranking-include-errors", "value"),
     )
     def update_ranking_tab(
+        active_tab: str,
         model_name: str,
         selected_group: str,
         keyword: str | None,
@@ -340,37 +385,32 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         sort_order: str,
         min_score: float | None,
         max_fee: float | None,
-    ) -> tuple[Any, str, Any, list[dict[str, Any]]]:
+        include_errors_opts: list[str] | None,
+    ) -> tuple[Any, Any, Any]:
+        if active_tab != "tab-ranking":
+            return no_update, no_update, no_update
+
+        include_errors = "include" in set(include_errors_opts or [])
         df = loader.load_etf_scores(model_name or "기본형")
-        top1_cards = _build_top1_cards(df, link_cls)
+        base_df, grp_df, available_cols, view_df = _filter_ranking_dataframe(
+            df=df,
+            selected_group=selected_group,
+            keyword=keyword,
+            sort_col=sort_col,
+            sort_order=sort_order,
+            min_score=min_score,
+            max_fee=max_fee,
+            include_errors=include_errors,
+        )
+        top1_cards = _build_top1_cards(base_df, link_cls)
 
-        grp_df = df[df["그룹"] == selected_group].copy()
-        available_cols = [c for c in RANKING_COLUMNS if c in grp_df.columns]
-        view_df = grp_df[available_cols].copy()
-
-        kw = (keyword or "").strip()
-        if kw:
-            mask = (
-                view_df["한글종목명"].astype(str).str.contains(kw, case=False, na=False)
-                | view_df["단축코드"].astype(str).str.contains(kw, case=False, na=False)
-            )
-            view_df = view_df[mask]
-
-        if min_score is not None and "종합점수" in view_df.columns:
-            view_df = view_df[pd.to_numeric(view_df["종합점수"], errors="coerce").fillna(-1) >= float(min_score)]
-        if max_fee is not None and "총보수" in view_df.columns:
-            view_df = view_df[pd.to_numeric(view_df["총보수"], errors="coerce").fillna(999) <= float(max_fee)]
-
-        valid_sort = sort_col if sort_col in view_df.columns else "종합순위"
-        ascending = sort_order == "asc"
-        view_df = view_df.sort_values(by=valid_sort, ascending=ascending, na_position="last").reset_index(drop=True)
-
+        err_note = "수집오류 포함" if include_errors else "수집오류 제외"
         caption = (
-            f"[{model_name}] {GROUP_LABELS.get(selected_group, selected_group)} "
+            f"[{model_name} · {err_note}] {GROUP_LABELS.get(selected_group, selected_group)} "
             f"총 {len(grp_df)}종목 중 {len(view_df)}종목 표시 (상위 최대 150종목 렌더링 · CSV는 필터 전체 저장)"
         )
 
-        # 대용량 테이블 렌더링 성능 보호를 위해 화면은 최대 150행, CSV는 전체 필터 결과 제공
+        # 대용량 테이블 렌더링 성능 보호를 위해 화면은 최대 150행, CSV는 서버에서 필터 전체 생성
         render_df = view_df.head(150)
         table_rows = []
         for _, row in render_df.iterrows():
@@ -421,30 +461,51 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
             size="sm",
             className="mb-0 small",
         )
-        return top1_cards, caption, table, view_df.to_dict("records")
+        return top1_cards, caption, table
 
-    # 2. Tab 5: 랭킹 CSV 다운로드
+    # 2. Tab 5: 랭킹 CSV 다운로드 (서버 메모리에서 현재 필터 직접 적용)
     @app.callback(
         Output("download-ranking-csv", "data"),
         Input("btn-download-ranking", "n_clicks"),
-        State("store-ranking-records", "data"),
         State("ranking-model", "value"),
         State("ranking-group", "value"),
+        State("ranking-search", "value"),
+        State("ranking-sort-col", "value"),
+        State("ranking-sort-order", "value"),
+        State("ranking-min-score", "value"),
+        State("ranking-max-fee", "value"),
+        State("ranking-include-errors", "value"),
         prevent_initial_call=True,
     )
     def download_ranking_csv(
         _n: int | None,
-        records: list[dict[str, Any]] | None,
         model_name: str,
         group: str,
+        keyword: str | None,
+        sort_col: str,
+        sort_order: str,
+        min_score: float | None,
+        max_fee: float | None,
+        include_errors_opts: list[str] | None,
     ) -> Any:
-        if not records:
+        include_errors = "include" in set(include_errors_opts or [])
+        df = loader.load_etf_scores(model_name or "기본형")
+        _, _, _, view_df = _filter_ranking_dataframe(
+            df=df,
+            selected_group=group,
+            keyword=keyword,
+            sort_col=sort_col,
+            sort_order=sort_order,
+            min_score=min_score,
+            max_fee=max_fee,
+            include_errors=include_errors,
+        )
+        if view_df.empty:
             return no_update
-        df = pd.DataFrame(records)
         filename = f"etf_ranking_{group}_{model_name}.csv"
-        return dcc.send_data_frame(df.to_csv, filename, index=False, encoding="utf-8-sig")
+        return dcc.send_data_frame(view_df.to_csv, filename, index=False, encoding="utf-8-sig")
 
-    # 3. Tab 6: 비교 대상 ETF 3개 드롭다운 옵션 및 기본값(1~3위) 갱신
+    # 3. Tab 6: 비교 대상 ETF 3개 드롭다운 옵션 및 기본값(1~3위) 갱신 (수집오류 제외)
     @app.callback(
         Output("compare-slot-0", "options"),
         Output("compare-slot-1", "options"),
@@ -456,7 +517,7 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         Input("compare-group", "value"),
     )
     def update_compare_options(model_name: str, selected_group: str) -> tuple[Any, ...]:
-        df = loader.load_etf_scores(model_name or "기본형")
+        df = _exclude_collection_errors(loader.load_etf_scores(model_name or "기본형"))
         grp_df = (
             df[df["그룹"] == selected_group]
             .dropna(subset=["종합점수"])
@@ -473,9 +534,10 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         defaults = [opts[min(i, len(opts) - 1)]["value"] if opts else None for i in range(3)]
         return opts, opts, opts, defaults[0], defaults[1], defaults[2]
 
-    # 4. Tab 6: 1×3 ETF 비교 분석 카드 렌더링
+    # 4. Tab 6: 1×3 ETF 비교 분석 카드 렌더링 (활성 탭 지연 로딩 + 6건 병렬 조회)
     @app.callback(
         Output("compare-cards-row", "children"),
+        Input("main-tabs", "active_tab"),
         Input("compare-model", "value"),
         Input("compare-group", "value"),
         Input("compare-slot-0", "value"),
@@ -484,16 +546,22 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
         Input("compare-live-fetch", "value"),
     )
     def update_compare_cards(
+        active_tab: str,
         model_name: str,
         selected_group: str,
         code0: str | None,
         code1: str | None,
         code2: str | None,
         live_opts: list[str] | None,
-    ) -> list[dbc.Col]:
-        df = loader.load_etf_scores(model_name or "기본형")
+    ) -> Any:
+        if active_tab != "tab-compare":
+            return no_update
+
+        df = _exclude_collection_errors(loader.load_etf_scores(model_name or "기본형"))
         grp_df = df[df["그룹"] == selected_group].copy()
         fetch_live = "live" in set(live_opts or [])
+
+        market_data_map = fetch_compare_market_data((code0, code1, code2)) if fetch_live else {}
 
         cols = []
         for i, code in enumerate((code0, code1, code2)):
@@ -521,8 +589,10 @@ def register_score_callbacks(app: Dash, loader: DataLoader, theme: str = "dark")
             radar_fig = _build_single_radar(row, line_color, fill_color, plotly_template, font_color)
 
             if fetch_live:
-                price_df = fetch_1y_price(code_str)
-                holdings_df = fetch_top10_holdings(code_str)
+                price_df, holdings_df = market_data_map.get(
+                    code_str,
+                    (pd.DataFrame(columns=["Close", "Volume"]), pd.DataFrame(columns=["종목명", "구성비중(%)", "링크"])),
+                )
                 price_section: Any = dcc.Graph(
                     figure=_build_single_price_chart(price_df, line_color, fill_color, plotly_template, font_color),
                     config={"displayModeBar": False},

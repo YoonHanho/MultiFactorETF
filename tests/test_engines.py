@@ -324,3 +324,33 @@ def test_macro_json_schema_validation_for_latest_and_fallback() -> None:
 
     mod.validate_macro(str(latest_path))
     mod.validate_macro(str(fallback_path))
+
+
+# ---------------------------------------------------------------------------
+# 7. Q5: IRP/DC 반올림 잔차 안전자산 슬롯 보정 (위험자산 <= 70.00% 엄격 보장)
+# ---------------------------------------------------------------------------
+def test_ap_irp_rounding_residual_absorbed_by_safe_bucket(base_scores: pd.DataFrame) -> None:
+    """AP 비중 반올림 잔차(+0.01%p 등)가 위험자산이 아닌 안전자산 슬롯에 보정되어야 합니다."""
+    # 3개 버킷 비중을 2종목씩 나눌 때 반올림 오차(residual != 0)가 발생하도록 구성
+    # 해외주식 46.67 / 2 = 23.335 -> 23.34*2 (또는 46.65 / 2 = 23.325 -> 23.32*2 = 46.64, residual +0.02)
+    # 핵심: 위험자산 합계가 정확히 70.00이고 반올림 후 +0.01/+0.02 양수 잔차가 발생할 때 안전자산(현금성)에 보정
+    mp_df = pd.DataFrame(
+        [
+            {"자산군": "해외주식", "최종MP비중": 46.65},  # /2 = 23.325 -> round 23.32 * 2 = 46.64
+            {"자산군": "국내주식", "최종MP비중": 23.35},  # /2 = 11.675 -> round 11.68 * 2 = 23.36 -> risky = 70.00
+            {"자산군": "국내채권", "최종MP비중": 15.01},  # /2 = 7.505 -> round 7.50 * 2 = 15.00 (residual +0.01)
+            {"자산군": "해외채권", "최종MP비중": 10.01},  # /2 = 5.005 -> round 5.00 * 2 = 10.00 (residual +0.01)
+            {"자산군": "현금성", "최종MP비중": 4.98},     # /1 = 4.98 -> +0.02 residual absorbed here -> 5.00
+        ]
+    )
+    ap_res = build_ap_portfolio(mp_df, base_scores, amount_krw=50_000_000, etfs_per_bucket=2)
+    ap_df = ap_res.ap_df
+
+    assert math.isclose(ap_df["목표비중(%)"].sum(), 100.0, abs_tol=1e-6)
+    risky_sum = ap_df.loc[ap_df["자산군"].isin(RISKY_BUCKETS), "목표비중(%)"].sum()
+    assert risky_sum <= 70.0 + 1e-9, f"IRP/DC 위험자산 70% 상한 초과: {risky_sum}%"
+    assert math.isclose(risky_sum, 70.0, abs_tol=1e-6)
+
+    # 안전자산(현금성) 슬롯이 반올림 잔차를 흡수했는지 확인 (위험자산이 아닌 안전자산 합계 = 30.00%)
+    safe_sum = ap_df.loc[~ap_df["자산군"].isin(RISKY_BUCKETS), "목표비중(%)"].sum()
+    assert math.isclose(safe_sum, 30.0, abs_tol=1e-6)

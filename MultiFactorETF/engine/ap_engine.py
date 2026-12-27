@@ -319,8 +319,33 @@ def build_ap_portfolio(
         for w in raw_weights
     ]
     if norm_weights:
+        buckets_list = [m[0] for m in selected_meta]
+        # 안전자산 잔차 보정 슬롯 탐색 (현금성 -> 국내채권 -> 해외채권 우선)
+        anchor_idx = None
+        for safe_bucket in ("현금성", "국내채권", "해외채권"):
+            for idx, b_name in enumerate(buckets_list):
+                if b_name == safe_bucket:
+                    anchor_idx = idx
+                    break
+            if anchor_idx is not None:
+                break
+        if anchor_idx is None:
+            anchor_idx = int(np.argmax(norm_weights))
+
+        # MP 위험자산 비중이 70.00% 이하인 경우, 2종목 분할 반올림으로 70.00%를 0.01%p라도 넘지 않도록 보정
+        mp_risky_sum = mp_weights.get("해외주식", 0.0) + mp_weights.get("국내주식", 0.0)
+        if mp_risky_sum <= 70.0 + 1e-9:
+            risky_indices = [idx for idx, b in enumerate(buckets_list) if b in ("해외주식", "국내주식")]
+            risky_rounded = round(sum(norm_weights[idx] for idx in risky_indices), 2)
+            if risky_indices and risky_rounded > 70.0:
+                overshoot = round(risky_rounded - 70.0, 2)
+                largest_risky_idx = max(risky_indices, key=lambda idx: norm_weights[idx])
+                norm_weights[largest_risky_idx] = round(norm_weights[largest_risky_idx] - overshoot, 2)
+                norm_weights[anchor_idx] = round(norm_weights[anchor_idx] + overshoot, 2)
+
         residual = round(100.0 - sum(norm_weights), 2)
-        norm_weights[0] = round(norm_weights[0] + residual, 2)
+        if abs(residual) > 0.0:
+            norm_weights[anchor_idx] = round(norm_weights[anchor_idx] + residual, 2)
 
     picked_full["목표비중(%)"] = norm_weights
     picked_full["종가"] = pd.to_numeric(picked_full["종가"], errors="coerce")

@@ -156,7 +156,9 @@ def test_dash_e2e_presets_nan_formatting_and_csv_download() -> None:
 
 
 def test_unified_score_tabs_ranking_and_compare() -> None:
-    """통합 대시보드 Tab 5(ETF 랭킹 순위표) 및 Tab 6(ETF 비교 분석 1×3) 콜백을 검증합니다."""
+    """통합 대시보드 Tab 5(ETF 랭킹 순위표) 및 Tab 6(ETF 비교 분석 1×3) 지연 로딩 · 수집오류 제외 · CSV를 검증합니다."""
+    from dash import no_update
+
     dashboard = MultiFactorETF.get_dashboard(data_source="local", theme="dark")
 
     cb_by_name = {}
@@ -166,22 +168,94 @@ def test_unified_score_tabs_ranking_and_compare() -> None:
             cb_by_name[getattr(fn, "__name__", "")] = getattr(fn, "__wrapped__", fn)
 
     assert "update_ranking_tab" in cb_by_name
+    assert "download_ranking_csv" in cb_by_name
     assert "update_compare_options" in cb_by_name
     assert "update_compare_cards" in cb_by_name
 
-    # Tab 5: 자산군별 1위 카드 + 필터링 + 26컬럼 순위표 + 네이버증권 아웃링크
-    top1_cards, caption, table, records = cb_by_name["update_ranking_tab"](
-        "기본형", "국내주식", "", "종합순위", "asc", None, None
+    # (1) Tab 1 초기 상태 시 Tab 5 · Tab 6 지연 로딩(no_update) 검증
+    lazy_rank = cb_by_name["update_ranking_tab"](
+        "tab-gbi", "기본형", "국내주식", "", "종합순위", "asc", None, None, []
+    )
+    assert lazy_rank == (no_update, no_update, no_update)
+
+    lazy_cmp = cb_by_name["update_compare_cards"](
+        "tab-gbi", "기본형", "국내주식", "496080", "445910", "211900", ["live"]
+    )
+    assert lazy_cmp is no_update
+
+    # (2) Tab 5 활성화 시 자산군별 1위 카드 + 26컬럼 순위표 + 네이버증권 아웃링크 + 수집오류 제외 검증
+    top1_cards, caption, table = cb_by_name["update_ranking_tab"](
+        "tab-ranking", "기본형", "국내채권", "", "종합순위", "asc", None, None, []
     )
     assert len(top1_cards) == 4
-    assert "국내주식형" in caption
-    assert len(records) > 0
-    first_code = str(records[0]["단축코드"])
-    assert f"https://stock.naver.com/domestic/stock/{first_code}/price" in str(table)
+    assert "국내채권형" in caption
+    assert "수집오류 제외" in caption
 
-    # Tab 6: 3슬롯 옵션 생성 및 1×3 카드 렌더링 (오프라인 안전 모드 live=[])
-    opts0, opts1, opts2, v0, v1, v2 = cb_by_name["update_compare_options"]("기본형", "국내주식")
+    raw_df = dashboard.loader.load_etf_scores("기본형")
+    error_codes = set(raw_df.loc[raw_df["수집오류"].fillna("").str.strip() != "", "단축코드"])
+    assert len(error_codes) == 6
+    table_str = str(table)
+    for err_code in error_codes:
+        assert err_code not in table_str
+
+    # 서버 측 필터 기반 랭킹 CSV 다운로드 검증 (store-ranking-records 없이 동작)
+    dl_obj = cb_by_name["download_ranking_csv"](
+        1, "기본형", "국내채권", "", "종합순위", "asc", None, None, []
+    )
+    assert dl_obj["filename"] == "etf_ranking_국내채권_기본형.csv"
+    for err_code in error_codes:
+        assert err_code not in dl_obj["content"]
+
+    # (3) Tab 6: 수집오류 제외 옵션 생성 및 1×3 카드 렌더링 (오프라인 안전 모드 live=[])
+    opts0, opts1, opts2, v0, v1, v2 = cb_by_name["update_compare_options"]("기본형", "국내채권")
+    opt_codes = {o["value"] for o in opts0}
+    assert error_codes.isdisjoint(opt_codes)
     assert len(opts0) >= 3 and v0 and v1 and v2
-    cards = cb_by_name["update_compare_cards"]("기본형", "국내주식", v0, v1, v2, [])
+
+    cards = cb_by_name["update_compare_cards"]("tab-compare", "기본형", "국내채권", v0, v1, v2, [])
     assert len(cards) == 3
     assert f"https://stock.naver.com/domestic/stock/{v0}/price" in str(cards[0])
+
+
+def test_market_api_empty_response_not_cached(monkeypatch) -> None:
+    """M2: 네이버 API 실패/빈 응답은 LRU 캐시에 저장되지 않고, 정상 응답만 캐싱되어야 합니다."""
+    import MultiFactorETF.dashboard.market_api as mapi
+
+    mapi.clear_market_api_cache()
+
+    def _fail_get(*args, **kwargs):
+        raise RuntimeError("simulated network timeout")
+
+    monkeypatch.setattr(mapi._SESSION, "get", _fail_get)
+
+    p_df = mapi.fetch_1y_price("069500")
+    h_df = mapi.fetch_top10_holdings("069500")
+    assert p_df.empty
+    assert h_df.empty
+    assert "069500" not in mapi._PRICE_CACHE
+    assert "069500" not in mapi._HOLDINGS_CACHE
+
+    # 정상 응답 반환 시 캐싱 확인
+    class _FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None):
+            self.status_code = status_code
+            self.text = text
+            self._json = json_data
+
+        def json(self):
+            return self._json
+
+    def _ok_get(url, *args, **kwargs):
+        if "fchart" in url:
+            return _FakeResp(200, text='<item data="20261224|30000|30500|29900|30200|12345" />')
+        return _FakeResp(
+            200,
+            json_data=[{"componentName": "삼성전자", "weight": "25.5", "componentItemCode": "005930"}],
+        )
+
+    monkeypatch.setattr(mapi._SESSION, "get", _ok_get)
+    p_ok = mapi.fetch_1y_price("069500")
+    h_ok = mapi.fetch_top10_holdings("069500")
+    assert not p_ok.empty and "069500" in mapi._PRICE_CACHE
+    assert not h_ok.empty and "069500" in mapi._HOLDINGS_CACHE
+    mapi.clear_market_api_cache()

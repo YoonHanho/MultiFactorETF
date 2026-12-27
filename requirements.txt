@@ -1,11 +1,14 @@
+# 통합 대시보드 실행 최소 의존성 (Colab / 로컬 공통)
 pandas>=2.1.0
 numpy>=1.26.0
 requests>=2.31.0
+plotly>=5.20.0
+dash>=2.17.0
+dash-bootstrap-components>=1.6.0
+
+# 일자별 배치 데이터 수집·스코어링 개발 의존성 (pip install -e ".[batch]")
 finance-datareader>=0.9.90
 beautifulsoup4>=4.12.0
 lxml>=5.0.0
 pyarrow>=15.0.0
 tqdm>=4.66.0
-plotly>=5.20.0
-dash>=2.17.0
-dash-bootstrap-components>=1.6.0

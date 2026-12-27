@@ -13,6 +13,8 @@ logs/
 
 # 백업 및 로컬 IDE 설정
 backup_1차/
+*.pdf
+*copy*.json
 .vscode/
 .idea/
 .ipynb_checkpoints/

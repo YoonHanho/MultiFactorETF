@@ -912,6 +912,20 @@ def _build_ranking_tab() -> html.Div:
                                 ],
                                 align="center",
                             ),
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        dbc.Checklist(
+                                            id="ranking-include-errors",
+                                            options=[{"label": "수집오류 종목 포함 (기본: 제외)", "value": "include"}],
+                                            value=[],
+                                            switch=True,
+                                            className="small mt-1",
+                                        ),
+                                        md=12,
+                                    ),
+                                ]
+                            ),
                         ]
                     ),
                 ],
@@ -1046,7 +1060,6 @@ def build_layout(
         [
             dcc.Store(id="store-macro-default", data=macro_data),
             dcc.Store(id="store-ap-records", data=[]),
-            dcc.Store(id="store-ranking-records", data=[]),
             _build_header(macro_data, data_source_label, etf_base_date),
             dbc.Tabs(
                 [
