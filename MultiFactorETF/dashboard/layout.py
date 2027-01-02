@@ -688,6 +688,7 @@ def _build_ap_tab() -> html.Div:
                                                 options=[
                                                     {"label": "동일 기초지수명 중복 제거", "value": "dedup"},
                                                     {"label": "합성 ETF 제외", "value": "no_synth"},
+                                                    {"label": "헤지 ETF 제외", "value": "no_hedge"},
                                                     {"label": "인컴(고배당/커버드콜) 가점", "value": "income"},
                                                 ],
                                                 value=["dedup"],

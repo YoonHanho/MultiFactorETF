@@ -68,6 +68,7 @@ def filter_clean_universe(
     etf_df: pd.DataFrame,
     max_stale_days: int = 5,
     exclude_synthetic: bool = False,
+    exclude_hedged: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """
     AP 후보군 사전 정제 가드레일을 적용합니다.
@@ -78,6 +79,7 @@ def filter_clean_universe(
     3. 종가 <= 0 (또는 NaN) 이거나 거래량 <= 0 (또는 NaN)인 행
     4. 최빈 시세기준일 대비 max_stale_days(기본 5일) 초과 과거 행
     5. (옵션) exclude_synthetic=True 시 복제방법에 '합성' 포함 행
+    6. (옵션) exclude_hedged=True 시 ETF명(한글종목약명/한글종목명)에 '(H)' 포함 환헤지 행
     """
     df = etf_df.copy()
     if "단축코드" in df.columns:
@@ -127,6 +129,24 @@ def filter_clean_universe(
         df = df.loc[~synth_mask].copy()
     else:
         excluded["합성ETF_제외"] = 0
+
+    # 6. (선택) 환율 헤지 ETF 제외 (종목명에 '(H)' 표기)
+    if exclude_hedged:
+        short_h = (
+            df["한글종목약명"].fillna("").astype(str).str.contains("(H)", case=False, regex=False)
+            if "한글종목약명" in df.columns
+            else pd.Series(False, index=df.index)
+        )
+        full_h = (
+            df["한글종목명"].fillna("").astype(str).str.contains("(H)", case=False, regex=False)
+            if "한글종목명" in df.columns
+            else pd.Series(False, index=df.index)
+        )
+        hedge_mask = short_h | full_h
+        excluded["헤지ETF_제외"] = int(hedge_mask.sum())
+        df = df.loc[~hedge_mask].copy()
+    else:
+        excluded["헤지ETF_제외"] = 0
 
     return df.reset_index(drop=True), excluded
 
@@ -211,6 +231,7 @@ def build_ap_portfolio(
     etfs_per_bucket: int = 2,
     deduplicate_index: bool = True,
     exclude_synthetic: bool = False,
+    exclude_hedged: bool = False,
     prefer_income: bool = False,
     custom_overrides: Mapping[str, str | Sequence[str]] | None = None,
     max_stale_days: int = 5,
@@ -225,6 +246,7 @@ def build_ap_portfolio(
         etf_df,
         max_stale_days=max_stale_days,
         exclude_synthetic=exclude_synthetic,
+        exclude_hedged=exclude_hedged,
     )
     bucket_pools = _split_bucket_pools(clean_df)
 

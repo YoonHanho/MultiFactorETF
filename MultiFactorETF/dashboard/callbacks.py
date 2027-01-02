@@ -519,6 +519,7 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             etfs_per_bucket=int(etfs_per_bucket or 2),
             deduplicate_index=("dedup" in opts_set),
             exclude_synthetic=("no_synth" in opts_set),
+            exclude_hedged=("no_hedge" in opts_set),
             prefer_income=("income" in opts_set),
             custom_overrides=overrides if overrides else None,
         )
@@ -672,7 +673,8 @@ def register_callbacks(app: Dash, loader: DataLoader, theme: str = "dark") -> No
             f"종합점수 결측 제외: {ex.get('종합점수_결측', 0)}건 | "
             f"시세/거래량 불량 제외: {ex.get('시세_거래량_불량', 0)}건 | "
             f"시세기준일 지연 제외: {ex.get('시세기준일_지연', 0)}건 | "
-            f"합성ETF 제외: {ex.get('합성ETF_제외', 0)}건"
+            f"합성ETF 제외: {ex.get('합성ETF_제외', 0)}건 | "
+            f"헤지ETF 제외: {ex.get('헤지ETF_제외', 0)}건"
         )
 
         top5_store_payload = {

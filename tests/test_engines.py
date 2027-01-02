@@ -354,3 +354,24 @@ def test_ap_irp_rounding_residual_absorbed_by_safe_bucket(base_scores: pd.DataFr
     # 안전자산(현금성) 슬롯이 반올림 잔차를 흡수했는지 확인 (위험자산이 아닌 안전자산 합계 = 30.00%)
     safe_sum = ap_df.loc[~ap_df["자산군"].isin(RISKY_BUCKETS), "목표비중(%)"].sum()
     assert math.isclose(safe_sum, 30.0, abs_tol=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# 8. 헤지 ETF 제외 옵션('(H)' 표기 종목 필터링) 검증
+# ---------------------------------------------------------------------------
+def test_ap_exclude_hedged_etfs(base_scores: pd.DataFrame, base_macro: dict) -> None:
+    """exclude_hedged=True 시 '(H)' 표기 환헤지 ETF가 AP 결과 및 Top5 후보에서 제외되어야 합니다."""
+    profile = build_gbi_profile(goal="자산증식", risk_profile="중립형", horizon="3~7년")
+    mp_res = build_mp_portfolio(profile, base_macro)
+
+    ap_no_hedge = build_ap_portfolio(
+        mp_res.mp_df,
+        base_scores,
+        amount_krw=profile.amount_krw,
+        exclude_hedged=True,
+    )
+    assert ap_no_hedge.excluded_counts["헤지ETF_제외"] > 0
+    assert not ap_no_hedge.ap_df["한글종목약명"].str.contains("(H)", case=False, regex=False).any()
+    for bucket_df in ap_no_hedge.top5_candidates.values():
+        if not bucket_df.empty:
+            assert not bucket_df["한글종목약명"].str.contains("(H)", case=False, regex=False).any()
