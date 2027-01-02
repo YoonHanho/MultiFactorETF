@@ -1,23 +1,23 @@
 {
   "schema_version": "1.0",
-  "as_of_date": "2026-12-27",
+  "as_of_date": "2027-01-02",
   "regime_label": "Late-Cycle Tightening (경기 후반부 긴축)",
   "regime_summary": [
-    "실물·경기 축(+1.00)은 ISM 제조업 PMI(55.4) 확장과 견조한 고용(신규실업수당청구 18.1만 건), 구리 강세($5.51/lb)에 힘입어 양호한 성장 흐름을 유지하고 있습니다.",
-    "반면 유동성·금리 축(-1.13)은 높은 US 10Y TIPS 실질금리(2.86%)와 강달러(DXY 106.06), 긴축적 기준금리(4.00~4.25%)로 인해 자산 밸류에이션에 뚜렷한 하방 압력을 가하고 있습니다.",
-    "신용 스프레드(HY OAS 3.55%)와 VIX 기간구조(0.79)는 안정적(+0.45)이나 모멘텀 약화(MTUM -15.00%)와 가치·저변동 강세(VLUE YTD +36.73%, USMV +5.07%)가 교차하고 있어, 방어적 퀄리티·가치 중심의 균형 자산배분이 유효한 국면입니다."
+    "실물·경기 축(+1.13)은 ISM 제조업 PMI(55.4) 확장과 견조한 고용(신규실업수당청구 18.8만 건), 장단기 금리차 확대(0.23%) 및 관세 이슈로 급등한 구리 강세($6.03/lb)에 힘입어 양호한 성장 흐름을 유지하고 있습니다.",
+    "반면 유동성·금리 축(-1.25)은 2.90%까지 높아진 US 10Y TIPS 실질금리와 강달러 심화(DXY 107.44), 긴축적 기준금리(4.00~4.25%) 및 연준 순유동성 축소($5.82T)로 인해 위험자산 밸류에이션에 강한 하방 압력을 가하고 있습니다.",
+    "신용 스프레드(HY OAS 3.56%)는 안정적(+0.13)이나 S&P500의 200일선 하회(-1.88%)·시장 폭 위축(50.49%)과 모멘텀 급락(MTUM -16.06%) 속에 가치·저변동 우위(VLUE YTD +32.58%, USMV +4.78%)가 뚜렷해, 방어적 가치·저변동 중심의 균형 배분이 유효한 국면입니다."
   ],
   "axes": {
     "growth": {
       "label": "성장·실물 경기 (Growth)",
-      "score": 1.0,
+      "score": 1.13,
       "signal": "Expansion",
       "indicators": [
         {
           "id": "us_10y_2y",
           "name": "US 10Y-2Y 장단기 금리차",
-          "value_display": "0.19%",
-          "value": 0.19,
+          "value_display": "0.23%",
+          "value": 0.23,
           "unit": "%",
           "signal": "positive"
         },
@@ -32,55 +32,55 @@
         {
           "id": "initial_jobless_claims",
           "name": "신규실업수당청구",
-          "value_display": "18.1만 건",
-          "value": 18.1,
+          "value_display": "18.8만 건",
+          "value": 18.8,
           "unit": "만 건",
           "signal": "positive"
         },
         {
           "id": "copper_gold_rs",
           "name": "구리/금 상대강도",
-          "value_display": "구리 $5.51/lb·금 $3,632/oz",
-          "value": 0.001518,
+          "value_display": "구리 $6.03/lb·금 $3,597/oz",
+          "value": 0.001677,
           "unit": "ratio",
-          "signal": "neutral"
+          "signal": "positive"
         }
       ]
     },
     "liquidity": {
       "label": "유동성·금리 (Liquidity)",
-      "score": -1.13,
+      "score": -1.25,
       "signal": "Tightening",
       "indicators": [
         {
           "id": "us_10y_bei",
           "name": "US 10Y BEI 기대인플레이션",
-          "value_display": "2.17%",
-          "value": 2.17,
+          "value_display": "2.20%",
+          "value": 2.2,
           "unit": "%",
           "signal": "neutral"
         },
         {
           "id": "us_10y_tips_real_yield",
           "name": "US 10Y TIPS 실질금리",
-          "value_display": "2.86%",
-          "value": 2.86,
+          "value_display": "2.90%",
+          "value": 2.9,
           "unit": "%",
           "signal": "negative"
         },
         {
           "id": "dxy",
           "name": "달러인덱스 DXY",
-          "value_display": "106.06",
-          "value": 106.06,
+          "value_display": "107.44",
+          "value": 107.44,
           "unit": "pt",
           "signal": "negative"
         },
         {
           "id": "fed_rate_net_liquidity",
           "name": "연준 기준금리/순유동성",
-          "value_display": "4.00~4.25% / $5.88T",
-          "value": 5.88,
+          "value_display": "4.00~4.25% / $5.82T",
+          "value": 5.82,
           "unit": "$T",
           "signal": "negative"
         }
@@ -88,38 +88,38 @@
     },
     "credit": {
       "label": "신용·리스크 선호 (Credit)",
-      "score": 0.45,
-      "signal": "Stable",
+      "score": 0.13,
+      "signal": "Cautious",
       "indicators": [
         {
           "id": "us_hy_oas",
           "name": "US HY OAS",
-          "value_display": "3.55%",
-          "value": 3.55,
+          "value_display": "3.56%",
+          "value": 3.56,
           "unit": "%",
           "signal": "positive"
         },
         {
           "id": "vix_vix3m",
           "name": "VIX/VIX3M 기간구조",
-          "value_display": "0.79",
-          "value": 0.79,
+          "value_display": "0.89",
+          "value": 0.89,
           "unit": "ratio",
           "signal": "positive"
         },
         {
           "id": "sp500_above_200ma",
           "name": "시장 폭 S&P500 200일선 상회",
-          "value_display": "58.25%",
-          "value": 58.25,
+          "value_display": "50.49%",
+          "value": 50.49,
           "unit": "%",
           "signal": "neutral"
         },
         {
           "id": "tlt_vs_spy_3m",
           "name": "TLT vs SPY 3M 상대강도",
-          "value_display": "+3.82%p",
-          "value": 3.82,
+          "value_display": "+5.15%p",
+          "value": 5.15,
           "unit": "%p",
           "signal": "defensive"
         }
@@ -127,38 +127,38 @@
     },
     "market_factor": {
       "label": "시장·팩터 모멘텀 (Market & Factor)",
-      "score": -0.45,
+      "score": -0.75,
       "signal": "Defensive Rotation",
       "indicators": [
         {
           "id": "sp500_kospi_200ma_disparity",
           "name": "S&P500·KOSPI 200일선 이격도",
-          "value_display": "+0.56%/+2.45%",
-          "value": 0.56,
+          "value_display": "-1.88%/+0.83%",
+          "value": -1.88,
           "unit": "%",
-          "signal": "neutral"
+          "signal": "negative"
         },
         {
           "id": "mtum_iwm_3m",
           "name": "MTUM·IWM 3M",
-          "value_display": "-15.00%/-4.82%",
-          "value": -15.0,
+          "value_display": "-16.06%/-6.46%",
+          "value": -16.06,
           "unit": "%",
           "signal": "negative"
         },
         {
           "id": "usmv_qual_3m",
           "name": "USMV·QUAL 3M",
-          "value_display": "+5.07%/-1.92%",
-          "value": 5.07,
+          "value_display": "+4.78%/-3.83%",
+          "value": 4.78,
           "unit": "%",
           "signal": "defensive"
         },
         {
           "id": "vlue_ytd",
           "name": "VLUE YTD",
-          "value_display": "+36.73%",
-          "value": 36.73,
+          "value_display": "+32.58%",
+          "value": 32.58,
           "unit": "%",
           "signal": "positive"
         }
